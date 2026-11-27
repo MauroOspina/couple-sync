@@ -256,7 +256,7 @@ grant execute on function public.join_household(text) to authenticated;
 
 -- Cambiar el nombre del hogar: cualquier miembro, solo el nombre (no el código ni quién lo creó).
 create or replace function public.rename_household(hid uuid, new_name text)
-returns public.households language plpgsql security definer set search_path = public as $
+returns public.households language plpgsql security definer set search_path = public as $$
 declare
   clean text := btrim(coalesce(new_name, ''));
   h households;
@@ -266,7 +266,7 @@ begin
   if char_length(clean) not between 1 and 60 then raise exception 'El nombre debe tener entre 1 y 60 caracteres'; end if;
   update households set name = clean where id = hid returning * into h;
   return h;
-end $;
+end $$;
 revoke execute on function public.rename_household(uuid, text) from public, anon;
 grant execute on function public.rename_household(uuid, text) to authenticated;
 

@@ -21,7 +21,8 @@ const SNACKBAR_MS = 4000;
 export default function MarketScreen() {
   const styles = useStyles();
   const { colors } = useAppTheme();
-  const { products, ready, toggleCart, setOnList, updateProduct, finishShopping, addProduct, refresh } = useInventory();
+  const { products, ready, toggleCart, setOnList, updateProduct, finishShopping, addProduct, refresh, categoryEmojis } =
+    useInventory();
   const { refreshing, onRefresh } = useRefresh(refresh);
   const [editing, setEditing] = useState<Product | null>(null);
   const [showOffList, setShowOffList] = useState(false);
@@ -36,8 +37,13 @@ export default function MarketScreen() {
 
   const { listed, offList } = useMemo(() => splitMarket(products), [products]);
   const sections = useMemo(
-    () => groupByCategory(listed).map(group => ({ key: group.category, title: `${group.emoji} ${group.category}`, data: group.items })),
-    [listed],
+    () =>
+      groupByCategory(listed, categoryEmojis).map(group => ({
+        key: group.category,
+        title: `${group.emoji} ${group.category}`,
+        data: group.items,
+      })),
+    [listed, categoryEmojis],
   );
 
   if (!ready) return <LoadingView />;

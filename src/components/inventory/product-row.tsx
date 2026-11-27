@@ -4,8 +4,9 @@ import { StatusPill, statusColors } from '@/components/inventory/status-pill';
 import { AppText, Icon, IconButton } from '@/components/ui';
 import { STATUS_LABELS } from '@/constants/catalog';
 import { cardShadow, radius, spacing } from '@/constants/theme';
-import { categoryEmoji, type Product } from '@/domain/inventory';
+import { productEmoji, type Product } from '@/domain/inventory';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
+import { useInventory } from '@/providers/inventory-provider';
 
 interface ProductRowProps {
   product: Product;
@@ -21,6 +22,7 @@ interface ProductRowProps {
 export function ProductRow({ product, mode, onPress, onEdit, onRemove, showCategory = false }: ProductRowProps) {
   const styles = useStyles();
   const theme = useAppTheme();
+  const { categoryEmojis } = useInventory();
   const inCart = mode === 'market' && Boolean(product.inCart);
   const accent = statusColors(theme, product.status).fg;
 
@@ -48,7 +50,7 @@ export function ProductRow({ product, mode, onPress, onEdit, onRemove, showCateg
           <Icon name={inCart ? 'checkCircle' : 'circle'} size={26} color={inCart ? theme.colors.primary : theme.colors.textSubtle} />
         ) : null}
         {mode === 'offList' ? <Icon name="cartAdd" size={24} color={theme.colors.primary} /> : null}
-        <AppText style={styles.emoji}>{categoryEmoji(product.category)}</AppText>
+        <AppText style={styles.emoji}>{productEmoji(product, categoryEmojis)}</AppText>
         <View style={styles.texts}>
           <AppText variant="bodyStrong" numberOfLines={2} style={inCart && styles.nameInCart}>
             {product.name}

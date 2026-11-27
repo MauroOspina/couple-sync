@@ -34,6 +34,8 @@ interface SessionContextValue {
   signOut: () => Promise<void>;
   createHousehold: (name: string) => Promise<Household>;
   joinHousehold: (code: string) => Promise<Household>;
+  /** Cualquier miembro puede cambiarlo; la pareja lo ve en vivo. */
+  renameHousehold: (name: string) => Promise<void>;
   leaveHousehold: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   /** Envía al buzón de sugerencias. Funciona con o sin cuenta; lanza error si el texto es muy corto. */
@@ -161,6 +163,17 @@ export function SessionProvider({ children }: PropsWithChildren) {
     };
   }, [householdId]);
 
+  // Hogar en vivo: si la pareja le cambia el nombre, se ve sin reabrir la app.
+  useEffect(() => {
+    if (!householdId || !userId) return;
+    return householdsService.subscribeToHousehold(householdId, updated => {
+      setHouseholdState(prev =>
+        prev.userId === userId && prev.household?.id === updated.id ? { ...prev, household: updated } : prev,
+      );
+      void writeJSON(householdKey(userId), updated);
+    });
+  }, [householdId, userId]);
+
   const members = useMemo(
     () => (membersState.householdId === householdId ? membersState.members : []),
     [membersState, householdId],
@@ -218,6 +231,15 @@ export function SessionProvider({ children }: PropsWithChildren) {
     [user, saveHousehold],
   );
 
+  const renameHousehold = useCallback(
+    async (name: string) => {
+      if (!user || !household) throw new Error('Inicia sesión para cambiar el nombre del hogar.');
+      const renamed = await householdsService.renameHousehold(household.id, name);
+      await saveHousehold(user, renamed);
+    },
+    [user, household, saveHousehold],
+  );
+
   const leaveHousehold = useCallback(async () => {
     if (!user || !household) return;
     await householdsService.leaveHousehold(household.id, user.id);
@@ -262,6 +284,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       signOut,
       createHousehold,
       joinHousehold,
+      renameHousehold,
       leaveHousehold,
       deleteAccount,
       sendSuggestion,
@@ -281,6 +304,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
       signOut,
       createHousehold,
       joinHousehold,
+      renameHousehold,
       leaveHousehold,
       deleteAccount,
     ],

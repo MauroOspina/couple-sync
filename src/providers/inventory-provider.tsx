@@ -11,10 +11,21 @@ import {
   type Product,
   type StockStatus,
 } from '@/domain/inventory';
+import { DEFAULT_CATEGORY } from '@/constants/catalog';
+import {
+  categoryEmojis,
+  categoryOptions,
+  cleanCategoryName,
+  findCategoryName,
+  isBuiltInCategory,
+  type CategoryEmojis,
+  type CategoryOption,
+} from '@/domain/categories';
 import { capitalize, cleanIngredientName, matchKey } from '@/domain/text';
 import { useSyncedCollection } from '@/hooks/use-synced-collection';
 import { createId } from '@/lib/id';
 import { useSession } from '@/providers/session-provider';
+import { categoriesAdapter } from '@/services/categories';
 import { productsAdapter } from '@/services/products';
 
 interface InventoryContextValue {
@@ -37,6 +48,17 @@ interface InventoryContextValue {
   /** Crea en "Falta" los ingredientes que no están en la despensa. Devuelve cuántos agregó. */
   addMissingToMarket: (ingredients: string[]) => number;
   refresh: () => Promise<void>;
+  /** Emoji de cada categoría (las de la app con los cambios del hogar, más las propias). */
+  categoryEmojis: CategoryEmojis;
+  /** Categorías para elegir, en orden y con "Otros" al final. */
+  categoryOptions: CategoryOption[];
+  /**
+   * Crea una categoría o le cambia el emoji. Con `previousName` (una propia) también la renombra
+   * y mueve sus productos. Devuelve el nombre final; si ya existía una igual, devuelve esa.
+   */
+  saveCategory: (name: string, emoji: string, previousName?: string) => string;
+  /** Borra una categoría propia; sus productos pasan a "Otros". */
+  deleteCategory: (name: string) => void;
 }
 
 const InventoryContext = createContext<InventoryContextValue | null>(null);
@@ -47,9 +69,24 @@ export function InventoryProvider({ children }: PropsWithChildren) {
     productsAdapter,
     household?.id ?? null,
   );
+  const {
+    items: customCategories,
+    save: saveCategoryRow,
+    remove: removeCategoryRow,
+  } = useSyncedCollection(categoriesAdapter, household?.id ?? null);
+
+  const emojis = useMemo(() => categoryEmojis(customCategories), [customCategories]);
+  const options = useMemo(
+    () => categoryOptions(emojis, [...new Set(products.map(product => product.category))]),
+    [emojis, products],
+  );
 
   const value = useMemo<InventoryContextValue>(() => {
     const byId = (id: string) => products.find(product => product.id === id);
+    const optionNames = options.map(option => option.name);
+    const rowsNamed = (name: string) => customCategories.filter(row => findCategoryName([row.name], name));
+    const moveProducts = (from: string, to: string) =>
+      save(products.filter(product => product.category === from).map(product => ({ ...product, category: to })));
 
     const createProduct = (name: string, category: string | undefined, status: StockStatus): Product => ({
       id: createId(),
@@ -115,8 +152,32 @@ export function InventoryProvider({ children }: PropsWithChildren) {
         return created.length;
       },
       refresh,
+      categoryEmojis: emojis,
+      categoryOptions: options,
+      saveCategory: (rawName, emoji, previousName) => {
+        const clean = cleanCategoryName(rawName);
+        if (!clean) throw new Error('Escribe un nombre para la categoría.');
+        const renaming = previousName !== undefined && findCategoryName([previousName], clean) === undefined;
+        if (renaming && isBuiltInCategory(previousName)) throw new Error('Las categorías de la app no se pueden renombrar.');
+        const existing = findCategoryName(optionNames, clean);
+        if (renaming && existing) throw new Error(`Ya existe la categoría "${existing}".`);
+        // Crear una que ya existe: se usa esa, sin cambiarle nada.
+        if (previousName === undefined && existing) return existing;
+
+        const name = renaming ? clean : (existing ?? previousName ?? clean);
+        const [row, ...duplicates] = rowsNamed(previousName ?? name);
+        if (renaming && previousName) moveProducts(previousName, name);
+        saveCategoryRow({ id: row?.id ?? createId(), name, emoji });
+        duplicates.forEach(duplicate => removeCategoryRow(duplicate.id));
+        return name;
+      },
+      deleteCategory: name => {
+        if (isBuiltInCategory(name)) return;
+        moveProducts(name, DEFAULT_CATEGORY);
+        rowsNamed(name).forEach(row => removeCategoryRow(row.id));
+      },
     };
-  }, [products, ready, pendingCount, save, remove, refresh]);
+  }, [products, ready, pendingCount, save, remove, refresh, emojis, options, customCategories, saveCategoryRow, removeCategoryRow]);
 
   return <InventoryContext.Provider value={value}>{children}</InventoryContext.Provider>;
 }

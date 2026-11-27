@@ -116,7 +116,7 @@ function ChoreForm({ chore, onClose }: { chore: Chore | null; onClose: () => voi
         <AppText variant="label" tone="muted">
           Ícono
         </AppText>
-        <EmojiPicker options={CHORE_EMOJIS} value={emoji} onChange={setEmoji} />
+        <EmojiPicker options={CHORE_EMOJIS} value={emoji} onChange={setEmoji} allowCustom />
       </View>
 
       {user ? (

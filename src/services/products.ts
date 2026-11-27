@@ -72,6 +72,7 @@ export const productsAdapter: CollectionAdapter<Product> = {
     status: toStockStatus(row.status),
     inCart: Boolean(row.in_cart),
     onList: typeof row.on_list === 'boolean' ? row.on_list : null,
+    emoji: asNullableString(row.emoji) || null,
     updatedAt: asNullableString(row.updated_at),
   }),
   toRow: (product, householdId) => ({
@@ -82,6 +83,7 @@ export const productsAdapter: CollectionAdapter<Product> = {
     status: product.status,
     in_cart: Boolean(product.inCart),
     on_list: product.onList ?? null,
+    emoji: product.emoji || null,
     updated_at: product.updatedAt ?? new Date().toISOString(),
   }),
   ...cache,

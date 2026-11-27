@@ -1,4 +1,5 @@
 import { CATEGORIES, CATEGORY_KEYWORDS, DEFAULT_CATEGORY, STARTER_CATALOG } from '@/constants/catalog';
+import { emojiOfCategory, type CategoryEmojis } from '@/domain/categories';
 import type { SyncedItem } from '@/domain/collection';
 import { matchKey, normalizeText } from '@/domain/text';
 
@@ -12,6 +13,8 @@ export interface Product extends SyncedItem {
   inCart?: boolean;
   /** ¿Va en la lista del mercado? null = según el estado (ver `isOnList`). */
   onList?: boolean | null;
+  /** Ícono propio (cualquier emoji). null = el de su categoría. */
+  emoji?: string | null;
 }
 
 export const NEXT_STATUS: Record<StockStatus, StockStatus> = { ok: 'low', low: 'out', out: 'ok' };
@@ -49,8 +52,13 @@ export function splitMarket(products: Product[]): { listed: Product[]; offList: 
   return { listed, offList: sortByName(offList) };
 }
 
-export function categoryEmoji(category: string): string {
-  return CATEGORIES[category] ?? CATEGORIES[DEFAULT_CATEGORY];
+export function categoryEmoji(category: string, emojis: CategoryEmojis = CATEGORIES): string {
+  return emojiOfCategory(category || DEFAULT_CATEGORY, emojis);
+}
+
+/** El ícono propio del producto, o el de su categoría. */
+export function productEmoji(product: Pick<Product, 'emoji' | 'category'>, emojis: CategoryEmojis = CATEGORIES): string {
+  return product.emoji || categoryEmoji(product.category, emojis);
 }
 
 export function sortByName<T extends { name: string }>(items: T[]): T[] {
@@ -71,11 +79,11 @@ export interface CategorySummary {
 }
 
 /** Categorías con al menos un producto, en orden alfabético. */
-export function summarizeCategories(products: Product[]): CategorySummary[] {
+export function summarizeCategories(products: Product[], emojis: CategoryEmojis = CATEGORIES): CategorySummary[] {
   const stats = new Map<string, CategorySummary>();
   for (const product of products) {
     const category = product.category || DEFAULT_CATEGORY;
-    const entry = stats.get(category) ?? { category, emoji: categoryEmoji(category), total: 0, needed: 0 };
+    const entry = stats.get(category) ?? { category, emoji: categoryEmoji(category, emojis), total: 0, needed: 0 };
     entry.total += 1;
     if (isNeeded(product)) entry.needed += 1;
     stats.set(category, entry);
@@ -89,7 +97,7 @@ export interface CategoryGroup {
   items: Product[];
 }
 
-export function groupByCategory(products: Product[]): CategoryGroup[] {
+export function groupByCategory(products: Product[], emojis: CategoryEmojis = CATEGORIES): CategoryGroup[] {
   const groups = new Map<string, Product[]>();
   for (const product of products) {
     const category = product.category || DEFAULT_CATEGORY;
@@ -97,7 +105,7 @@ export function groupByCategory(products: Product[]): CategoryGroup[] {
   }
   return [...groups.entries()]
     .sort(([a], [b]) => a.localeCompare(b, 'es'))
-    .map(([category, items]) => ({ category, emoji: categoryEmoji(category), items: sortByName(items) }));
+    .map(([category, items]) => ({ category, emoji: categoryEmoji(category, emojis), items: sortByName(items) }));
 }
 
 /** Productos que estaban en el carrito, ya comprados: vuelven a "Hay". Devuelve solo los que cambian. */

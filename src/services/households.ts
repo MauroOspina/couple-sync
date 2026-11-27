@@ -116,6 +116,26 @@ export async function leaveHousehold(householdId: string, userId: string): Promi
   if (error) throw error;
 }
 
+/** Cualquier miembro puede cambiar el nombre (función `rename_household`: no toca el código). */
+export async function renameHousehold(householdId: string, name: string): Promise<Household> {
+  const { data, error } = await supabase.rpc('rename_household', { hid: householdId, new_name: name.trim() });
+  if (error || !data) throw new Error('No se pudo cambiar el nombre. Revisa tu conexión e inténtalo de nuevo.');
+  return toHousehold(data as Record<string, unknown>);
+}
+
+/** Avisa cuando cambian los datos del hogar (p. ej. la pareja le cambió el nombre). */
+export function subscribeToHousehold(householdId: string, onChange: (household: Household) => void): () => void {
+  const channel = supabase
+    .channel(`households:${householdId}:${Math.random().toString(36).slice(2, 8)}`)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'households', filter: `id=eq.${householdId}` }, payload => {
+      if (payload.new && typeof payload.new === 'object') onChange(toHousehold(payload.new as Record<string, unknown>));
+    })
+    .subscribe();
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
 /** Avisa cuando alguien entra o sale del hogar. */
 export function subscribeToMembers(householdId: string, onChange: () => void): () => void {
   const channel = supabase

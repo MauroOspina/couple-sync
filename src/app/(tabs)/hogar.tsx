@@ -5,8 +5,9 @@ import { useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 
 import { RemindersCard } from '@/components/household/reminders-card';
+import { RenameHouseholdSheet } from '@/components/household/rename-household-sheet';
 import { SuggestionSheet } from '@/components/household/suggestion-sheet';
-import { AppText, Avatar, Button, Card, Icon, Screen, ScreenHeader, SectionTitle } from '@/components/ui';
+import { AppText, Avatar, Button, Card, Icon, IconButton, Screen, ScreenHeader, SectionTitle } from '@/components/ui';
 import { APP_CONFIG } from '@/constants/config';
 import { radius, spacing } from '@/constants/theme';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
@@ -21,6 +22,7 @@ export default function HouseholdScreen() {
   const { user, isGuest, household, members, signOut, exitGuestMode, leaveHousehold, deleteAccount } = useSession();
   const [deleting, setDeleting] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   const confirmLeave = () => {
     Alert.alert('¿Salir del hogar?', 'Dejarás de ver la despensa, las recetas y las tareas compartidas. Puedes volver con el código.', [
@@ -67,7 +69,15 @@ export default function HouseholdScreen() {
 
   return (
     <Screen>
-      <ScreenHeader title="Hogar" subtitle={household?.name ?? (isGuest ? 'Modo local' : undefined)} />
+      <ScreenHeader
+        title="Hogar"
+        subtitle={household?.name ?? (isGuest ? 'Modo local' : undefined)}
+        right={
+          household ? (
+            <IconButton icon="edit" variant="plain" accessibilityLabel="Cambiar el nombre del hogar" onPress={() => setRenaming(true)} />
+          ) : undefined
+        }
+      />
       <ScrollView contentContainerStyle={styles.content}>
         {household ? (
           <Card style={styles.inviteCard}>
@@ -165,6 +175,7 @@ export default function HouseholdScreen() {
         </Card>
       </ScrollView>
       <SuggestionSheet visible={suggesting} onClose={() => setSuggesting(false)} />
+      <RenameHouseholdSheet visible={renaming} onClose={() => setRenaming(false)} />
     </Screen>
   );
 }

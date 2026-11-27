@@ -41,6 +41,8 @@ create table if not exists public.products (
 );
 -- ¿Va en la lista del mercado? null = según el estado (solo "Falta" entra sola). Se reinicia al cambiar el estado.
 alter table public.products add column if not exists on_list boolean;
+-- Ícono propio del producto (cualquier emoji). null = el de su categoría.
+alter table public.products add column if not exists emoji text;
 
 create table if not exists public.chores (
   id uuid primary key default gen_random_uuid(),
@@ -94,6 +96,16 @@ create table if not exists public.recipes (
 );
 create index if not exists recipes_household_idx on public.recipes (household_id);
 
+-- Categorías propias del hogar, o el emoji elegido para una de las que trae la app.
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 40),
+  emoji text not null default '🏷️' check (char_length(emoji) between 1 and 16),
+  updated_at timestamptz not null default now()
+);
+create index if not exists categories_household_idx on public.categories (household_id);
+
 -- Buzón de sugerencias. La app solo puede escribir; se leen en el panel (Table Editor → suggestions).
 create table if not exists public.suggestions (
   id uuid primary key default gen_random_uuid(),
@@ -114,7 +126,7 @@ drop table if exists public.ai_requests;
 do $$
 declare t text;
 begin
-  foreach t in array array['households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes'] loop
+  foreach t in array array['households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'categories'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
@@ -134,6 +146,7 @@ alter table public.products enable row level security;
 alter table public.chores enable row level security;
 alter table public.chore_logs enable row level security;
 alter table public.recipes enable row level security;
+alter table public.categories enable row level security;
 alter table public.suggestions enable row level security;
 
 -- Borra cualquier política que no sea de este archivo (p. ej. creadas a mano en el panel).
@@ -143,11 +156,11 @@ begin
   for p in
     select policyname, tablename from pg_policies
     where schemaname = 'public'
-      and tablename in ('households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'suggestions')
+      and tablename in ('households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'categories', 'suggestions')
       and policyname not in (
         'households_select', 'households_insert', 'households_update', 'households_delete',
         'members_select', 'members_insert_owner', 'members_delete_self',
-        'products_all', 'chores_all', 'chore_logs_all', 'recipes_all', 'suggestions_insert'
+        'products_all', 'chores_all', 'chore_logs_all', 'recipes_all', 'categories_all', 'suggestions_insert'
       )
   loop
     execute format('drop policy %I on public.%I', p.policyname, p.tablename);
@@ -206,6 +219,11 @@ create policy "recipes_all" on public.recipes for all to authenticated
   using (public.is_household_member(household_id))
   with check (public.is_household_member(household_id));
 
+drop policy if exists "categories_all" on public.categories;
+create policy "categories_all" on public.categories for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
 -- Cualquiera puede enviar (también sin cuenta) y nadie puede leer desde la app.
 -- user_id debe ser el propio o vacío: nadie puede firmar a nombre de otra persona.
 drop policy if exists "suggestions_insert" on public.suggestions;
@@ -235,6 +253,22 @@ begin
 end $$;
 revoke execute on function public.join_household(text) from public, anon;
 grant execute on function public.join_household(text) to authenticated;
+
+-- Cambiar el nombre del hogar: cualquier miembro, solo el nombre (no el código ni quién lo creó).
+create or replace function public.rename_household(hid uuid, new_name text)
+returns public.households language plpgsql security definer set search_path = public as $
+declare
+  clean text := btrim(coalesce(new_name, ''));
+  h households;
+begin
+  if auth.uid() is null then raise exception 'No autenticado'; end if;
+  if not public.is_household_member(hid) then raise exception 'No perteneces a este hogar'; end if;
+  if char_length(clean) not between 1 and 60 then raise exception 'El nombre debe tener entre 1 y 60 caracteres'; end if;
+  update households set name = clean where id = hid returning * into h;
+  return h;
+end $;
+revoke execute on function public.rename_household(uuid, text) from public, anon;
+grant execute on function public.rename_household(uuid, text) to authenticated;
 
 -- Eliminar la cuenta (requisito de Google Play). Si la persona era la única del hogar,
 -- se borra el hogar con todo su contenido; si no, el hogar sigue para su pareja.

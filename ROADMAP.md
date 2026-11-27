@@ -72,6 +72,14 @@ Con `react-native-android-widget` (maduro). `expo-widgets` de Expo en SDK 57 aú
 ### 6.4 · Después: avisos de lo que hace el otro (push)
 "Tu pareja agregó 3 cosas al mercado", "te asignaron una tarea", widget al día con la app cerrada. Requiere Firebase (FCM) + credencial en EAS, tabla `push_tokens` + función de Supabase que envíe por Expo Push. Hablarlo antes de empezar.
 
+## Sugerencias del 25 nov (hechas el 27 nov)
+- Lista que saltaba al cambiar el estado: el aviso de "cambios por enviar" solo sale si siguen sin enviarse tras 4 s.
+- Renombrar el hogar: función `rename_household` (cualquier miembro, solo el nombre) + lápiz en Hogar; la pareja lo ve en vivo.
+- Categorías propias: tabla `categories` (nombre + emoji), "Nueva categoría" en el editor del producto y lápiz en la categoría (cambiar emoji; las propias también renombrar o borrar).
+- Cualquier emoji del teclado: casilla "+" en `EmojiPicker` (categorías, tareas, recetas) e ícono propio por producto (`products.emoji`).
+- **Antes de publicar**: correr `supabase/schema.sql`. Si la app sale antes, los productos dejan de sincronizar (columna `emoji`).
+- Pendiente de hablar: lista de deseos (electrodomésticos, decoración…).
+
 ## Fase 4 · Monetización (cuando haya usuarios)
 1. **Premium con RevenueCat** (gratis hasta cierto nivel de ingresos). Requiere build nuevo.
    - `npx expo install react-native-purchases` y su config plugin; producto de suscripción en Play Console.

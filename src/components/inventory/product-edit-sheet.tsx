@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 
+import { CategoryForm } from '@/components/inventory/category-form';
 import { statusColors } from '@/components/inventory/status-pill';
-import { AppText, Button, Chip, Sheet, TextField } from '@/components/ui';
-import { CATEGORIES, STATUS_LABELS } from '@/constants/catalog';
+import { AppText, Button, Chip, EmojiPicker, Sheet, TextField } from '@/components/ui';
+import { STATUS_LABELS } from '@/constants/catalog';
 import { radius, spacing } from '@/constants/theme';
-import { isNeeded, isOnList, withStatus, type Product, type StockStatus } from '@/domain/inventory';
+import { categoryEmoji, isNeeded, isOnList, withStatus, type Product, type StockStatus } from '@/domain/inventory';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
 import { useInventory } from '@/providers/inventory-provider';
 
@@ -26,11 +27,16 @@ export function ProductEditSheet({ product, onClose }: ProductEditSheetProps) {
 function ProductForm({ product, onClose }: { product: Product; onClose: () => void }) {
   const styles = useStyles();
   const theme = useAppTheme();
-  const { updateProduct, deleteProduct, setOnList } = useInventory();
+  const { updateProduct, deleteProduct, setOnList, categoryOptions, categoryEmojis } = useInventory();
   const onList = isOnList(product);
   const [name, setName] = useState(product.name);
   const [category, setCategory] = useState(product.category);
   const [status, setStatus] = useState<StockStatus>(product.status);
+  /** `null` = usa el emoji de la categoría. */
+  const [emoji, setEmoji] = useState<string | null>(product.emoji ?? null);
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  const ownCategoryEmoji = categoryEmoji(category, categoryEmojis);
+  const pickEmoji = (picked: string) => setEmoji(picked === ownCategoryEmoji ? null : picked);
 
   const save = () => {
     const clean = name.trim();
@@ -38,7 +44,7 @@ function ProductForm({ product, onClose }: { product: Product; onClose: () => vo
       Alert.alert('Falta el nombre', 'Escribe un nombre para el producto.');
       return;
     }
-    updateProduct({ ...withStatus(product, status), name: clean, category });
+    updateProduct({ ...withStatus(product, status), name: clean, category, emoji });
     onClose();
   };
 
@@ -94,11 +100,38 @@ function ProductForm({ product, onClose }: { product: Product; onClose: () => vo
         <AppText variant="label" tone="muted">
           Categoría
         </AppText>
-        <View style={styles.chips}>
-          {Object.entries(CATEGORIES).map(([option, emoji]) => (
-            <Chip key={option} label={option} emoji={emoji} selected={option === category} onPress={() => setCategory(option)} />
-          ))}
-        </View>
+        {creatingCategory ? (
+          <CategoryForm
+            onDone={created => {
+              setCategory(created);
+              setCreatingCategory(false);
+            }}
+            onCancel={() => setCreatingCategory(false)}
+          />
+        ) : (
+          <View style={styles.chips}>
+            {categoryOptions.map(option => (
+              <Chip
+                key={option.name}
+                label={option.name}
+                emoji={option.emoji}
+                selected={option.name === category}
+                onPress={() => setCategory(option.name)}
+              />
+            ))}
+            <Chip label="Nueva categoría" icon="add" onPress={() => setCreatingCategory(true)} />
+          </View>
+        )}
+      </View>
+
+      <View style={styles.group}>
+        <AppText variant="label" tone="muted">
+          Ícono
+        </AppText>
+        <EmojiPicker options={[ownCategoryEmoji]} value={emoji ?? ownCategoryEmoji} onChange={pickEmoji} allowCustom />
+        <AppText variant="caption" tone="subtle">
+          {emoji ? 'Ícono propio. Toca el de la categoría para volver a usarlo.' : 'Usa el de la categoría. Toca «+» para elegir cualquier emoji.'}
+        </AppText>
       </View>
 
       <View style={styles.actions}>

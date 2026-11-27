@@ -3,10 +3,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { BackHandler, FlatList, Keyboard, RefreshControl, ScrollView, View } from 'react-native';
 
 import { AddItemBar } from '@/components/inventory/add-item-bar';
+import { CategoryEditSheet } from '@/components/inventory/category-form';
 import { CategoryGrid } from '@/components/inventory/category-grid';
 import { ProductEditSheet } from '@/components/inventory/product-edit-sheet';
 import { ProductRow } from '@/components/inventory/product-row';
-import { AppText, Banner, Button, Card, EmptyState, Icon, LoadingView, Screen, ScreenHeader, TextField } from '@/components/ui';
+import {
+  AppText,
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  Icon,
+  IconButton,
+  LoadingView,
+  Screen,
+  ScreenHeader,
+  TextField,
+} from '@/components/ui';
 import { DEFAULT_CATEGORY } from '@/constants/catalog';
 import { radius, spacing } from '@/constants/theme';
 import { categoryEmoji, searchProducts, sortByName, summarizeCategories, type Product } from '@/domain/inventory';
@@ -23,7 +36,8 @@ export default function PantryScreen() {
   const { colors } = useAppTheme();
   const router = useRouter();
   const { household, isGuest } = useSession();
-  const { products, ready, pendingCount, toBuyCount, cycleStatus, addProduct, refresh } = useInventory();
+  const { products, ready, pendingCount, toBuyCount, cycleStatus, addProduct, refresh, categoryEmojis } = useInventory();
+  const [editingCategory, setEditingCategory] = useState(false);
   const { refreshing, onRefresh } = useRefresh(refresh);
   // Con conexión, cada cambio queda pendiente un instante: el aviso solo sale si de verdad no se envía.
   const showPending = useLastingFlag(pendingCount > 0, 4000);
@@ -42,7 +56,7 @@ export default function PantryScreen() {
   }, [category]);
 
   const searching = query.trim().length > 0;
-  const categories = useMemo(() => summarizeCategories(products), [products]);
+  const categories = useMemo(() => summarizeCategories(products, categoryEmojis), [products, categoryEmojis]);
   const list = useMemo(() => {
     if (searching) return sortByName(searchProducts(products, query));
     if (category) return sortByName(products.filter(product => (product.category || DEFAULT_CATEGORY) === category));
@@ -69,7 +83,12 @@ export default function PantryScreen() {
   return (
     <Screen>
       <ScreenHeader
-        title={inCategory ? `${categoryEmoji(category)} ${category}` : 'Despensa'}
+        title={inCategory ? `${categoryEmoji(category, categoryEmojis)} ${category}` : 'Despensa'}
+        right={
+          inCategory ? (
+            <IconButton icon="edit" variant="plain" accessibilityLabel="Editar categoría" onPress={() => setEditingCategory(true)} />
+          ) : undefined
+        }
         subtitle={
           inCategory
             ? 'Toca un producto para cambiar su estado'
@@ -165,6 +184,12 @@ export default function PantryScreen() {
       {inCategory ? <AddItemBar placeholder={`Agregar a ${category}...`} onSubmit={name => addProduct(name, category)} /> : null}
 
       <ProductEditSheet product={editing} onClose={() => setEditing(null)} />
+      <CategoryEditSheet
+        category={editingCategory && category ? { name: category, emoji: categoryEmoji(category, categoryEmojis) } : null}
+        onClose={() => setEditingCategory(false)}
+        // Si se renombró, sigue en la misma categoría; si se borró, vuelve a la cuadrícula.
+        onSaved={name => setCategory(name === DEFAULT_CATEGORY && category !== DEFAULT_CATEGORY ? null : name)}
+      />
     </Screen>
   );
 }

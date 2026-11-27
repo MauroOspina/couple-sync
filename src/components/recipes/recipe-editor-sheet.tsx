@@ -80,7 +80,7 @@ function RecipeForm({ recipe, initial, onClose, onSaved }: Omit<RecipeEditorShee
         <AppText variant="label" tone="muted">
           Ícono
         </AppText>
-        <EmojiPicker options={emojiOptions} value={emoji} onChange={setEmoji} />
+        <EmojiPicker options={emojiOptions} value={emoji} onChange={setEmoji} allowCustom />
       </View>
       <TextField label="Nombre" value={title} onChangeText={setTitle} placeholder="Ej: Arroz con pollo" autoCapitalize="sentences" />
       <View style={styles.row}>

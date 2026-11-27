@@ -12,6 +12,7 @@ import { radius, spacing } from '@/constants/theme';
 import { categoryEmoji, searchProducts, sortByName, summarizeCategories, type Product } from '@/domain/inventory';
 import { capitalize, matchKey } from '@/domain/text';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
+import { useLastingFlag } from '@/hooks/use-lasting-flag';
 import { useRefresh } from '@/hooks/use-refresh';
 import { useInventory } from '@/providers/inventory-provider';
 import { useSession } from '@/providers/session-provider';
@@ -24,6 +25,8 @@ export default function PantryScreen() {
   const { household, isGuest } = useSession();
   const { products, ready, pendingCount, toBuyCount, cycleStatus, addProduct, refresh } = useInventory();
   const { refreshing, onRefresh } = useRefresh(refresh);
+  // Con conexión, cada cambio queda pendiente un instante: el aviso solo sale si de verdad no se envía.
+  const showPending = useLastingFlag(pendingCount > 0, 4000);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string | null>(null);
   const [editing, setEditing] = useState<Product | null>(null);
@@ -88,7 +91,7 @@ export default function PantryScreen() {
         />
       </ScreenHeader>
 
-      {pendingCount > 0 ? (
+      {showPending ? (
         <Banner
           icon="cloudOff"
           message={`${pendingCount} ${pendingCount === 1 ? 'cambio se enviará' : 'cambios se enviarán'} cuando haya conexión`}

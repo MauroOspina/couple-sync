@@ -1,8 +1,8 @@
 {
   "production": {
-    "version": "1.1.0",
-    "url": "",
-    "notes": ""
+    "version": "1.2.0",
+    "url": "https://expo.dev/artifacts/eas/dUk_Wha9eFD3spAB_o0H4hpsbuT2SOoPkUMK9hrHNRw.apk",
+    "notes": "Recordatorios de tareas: elige una hora en Hogar y te avisamos lo que te toca cada día."
   },
   "preview": {
     "version": "1.2.0",

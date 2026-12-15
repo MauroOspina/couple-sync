@@ -17,9 +17,11 @@ interface ProductRowProps {
   /** Muestra el botón "No comprar esta vez" (solo en la lista del mercado). */
   onRemove?: () => void;
   showCategory?: boolean;
+  /** Línea extra debajo del nombre (p. ej. el precio de referencia). */
+  note?: string;
 }
 
-export function ProductRow({ product, mode, onPress, onEdit, onRemove, showCategory = false }: ProductRowProps) {
+export function ProductRow({ product, mode, onPress, onEdit, onRemove, showCategory = false, note }: ProductRowProps) {
   const styles = useStyles();
   const theme = useAppTheme();
   const { categoryEmojis } = useInventory();
@@ -58,6 +60,11 @@ export function ProductRow({ product, mode, onPress, onEdit, onRemove, showCateg
           {showCategory ? (
             <AppText variant="caption" tone="subtle" numberOfLines={1}>
               {product.category}
+            </AppText>
+          ) : null}
+          {note ? (
+            <AppText variant="caption" tone="muted" numberOfLines={1}>
+              {note}
             </AppText>
           ) : null}
         </View>

@@ -3,6 +3,7 @@ import { Alert, Pressable, View } from 'react-native';
 
 import { CategoryForm } from '@/components/inventory/category-form';
 import { statusColors } from '@/components/inventory/status-pill';
+import { PriceSummary } from '@/components/prices/price-summary';
 import { AppText, Button, Chip, EmojiPicker, Sheet, TextField } from '@/components/ui';
 import { STATUS_LABELS } from '@/constants/catalog';
 import { radius, spacing } from '@/constants/theme';
@@ -132,6 +133,13 @@ function ProductForm({ product, onClose }: { product: Product; onClose: () => vo
         <AppText variant="caption" tone="subtle">
           {emoji ? 'Ícono propio. Toca el de la categoría para volver a usarlo.' : 'Usa el de la categoría. Toca «+» para elegir cualquier emoji.'}
         </AppText>
+      </View>
+
+      <View style={styles.group}>
+        <AppText variant="label" tone="muted">
+          Precios de referencia
+        </AppText>
+        <PriceSummary name={name.trim() || product.name} />
       </View>
 
       <View style={styles.actions}>

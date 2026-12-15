@@ -4,13 +4,16 @@ import { Alert, Keyboard, Pressable, RefreshControl, SectionList, Share, View } 
 import { AddItemBar } from '@/components/inventory/add-item-bar';
 import { ProductEditSheet } from '@/components/inventory/product-edit-sheet';
 import { ProductRow } from '@/components/inventory/product-row';
+import { PurchaseSheet, type PurchaseLineInput } from '@/components/prices/purchase-sheet';
 import { AppText, Button, EmptyState, IconButton, LoadingView, ProgressBar, Screen, ScreenHeader, SectionTitle, Snackbar } from '@/components/ui';
 import { DEFAULT_CATEGORY } from '@/constants/catalog';
 import { spacing } from '@/constants/theme';
 import { formatShoppingList, groupByCategory, isInCart, splitMarket, type Product } from '@/domain/inventory';
+import { estimateList, formatMoney, priceHint } from '@/domain/prices';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
 import { useRefresh } from '@/hooks/use-refresh';
 import { useInventory } from '@/providers/inventory-provider';
+import { usePrices } from '@/providers/prices-provider';
 
 const SNACKBAR_MS = 4000;
 
@@ -28,6 +31,9 @@ export default function MarketScreen() {
   const [showOffList, setShowOffList] = useState(false);
   /** Lo último que se sacó de la lista, para poder deshacerlo. */
   const [removed, setRemoved] = useState<Product | null>(null);
+  /** Mercado recién terminado: lo comprado, para anotar precios, y cómo deshacerlo. */
+  const [finished, setFinished] = useState<{ lines: PurchaseLineInput[]; undo: () => void } | null>(null);
+  const { statsFor, stats } = usePrices();
 
   useEffect(() => {
     if (!removed) return;
@@ -49,6 +55,10 @@ export default function MarketScreen() {
   if (!ready) return <LoadingView />;
 
   const inCart = listed.filter(isInCart).length;
+  const estimate = estimateList(
+    listed.map(product => product.name),
+    stats,
+  );
 
   const finish = () => {
     Alert.alert('¿Terminar el mercado?', `${inCart} ${inCart === 1 ? 'producto pasará' : 'productos pasarán'} a "Hay" en la despensa.`, [
@@ -57,13 +67,16 @@ export default function MarketScreen() {
         text: 'Terminar',
         onPress: () => {
           const { items, undo } = finishShopping();
-          Alert.alert('¡Mercado listo! 🛒', `La despensa quedó al día con ${items.length} ${items.length === 1 ? 'producto' : 'productos'}.`, [
-            { text: 'Deshacer', style: 'cancel', onPress: undo },
-            { text: 'Listo' },
-          ]);
+          // La despensa ya quedó al día; ahora, si quieren, se anotan los precios.
+          setFinished({ lines: items.map(name => ({ name })), undo });
         },
       },
     ]);
+  };
+
+  const priceNote = (name: string) => {
+    const found = statsFor(name);
+    return found ? priceHint(found) : undefined;
   };
 
   const removeFromList = (product: Product) => {
@@ -128,6 +141,12 @@ export default function MarketScreen() {
           listed.length > 0 ? <IconButton icon="share" accessibilityLabel="Compartir la lista del mercado" onPress={shareList} /> : null
         }>
         {listed.length > 0 ? <ProgressBar value={inCart / listed.length} /> : null}
+        {estimate.priced > 0 ? (
+          <AppText variant="caption" tone="muted">
+            Estimado: {formatMoney(estimate.total)}
+            {estimate.missing > 0 ? ` · ${estimate.missing} sin precio` : ''}
+          </AppText>
+        ) : null}
       </ScreenHeader>
 
       <SectionList
@@ -152,6 +171,7 @@ export default function MarketScreen() {
           <ProductRow
             product={item}
             mode="market"
+            note={priceNote(item.name)}
             onPress={() => toggleCart(item.id)}
             onRemove={() => removeFromList(item)}
             onEdit={() => setEditing(item)}
@@ -179,6 +199,23 @@ export default function MarketScreen() {
       ) : null}
 
       <ProductEditSheet product={editing} onClose={() => setEditing(null)} />
+      <PurchaseSheet
+        visible={finished !== null}
+        title="¡Mercado listo! ¿Cuánto costó?"
+        lines={finished?.lines ?? []}
+        onClose={() => setFinished(null)}
+        secondaryAction={
+          finished
+            ? {
+                label: 'Deshacer mercado',
+                onPress: () => {
+                  finished.undo();
+                  setFinished(null);
+                },
+              }
+            : undefined
+        }
+      />
     </Screen>
   );
 }

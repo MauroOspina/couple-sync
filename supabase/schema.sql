@@ -106,6 +106,39 @@ create table if not exists public.categories (
 );
 create index if not exists categories_household_idx on public.categories (household_id);
 
+-- Compras: cada ida a una tienda (anotada en la app, leída de una factura o importada).
+create table if not exists public.purchases (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  store text not null default '' check (char_length(store) <= 80),
+  purchased_on date not null default current_date,
+  total numeric(12, 2) check (total is null or total >= 0),
+  source text not null default 'manual' check (source in ('manual', 'receipt', 'import')),
+  created_by uuid default auth.uid() references auth.users(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+create index if not exists purchases_household_idx on public.purchases (household_id, purchased_on desc);
+
+-- Lo que se pagó por cada producto en una compra. item_name une el historial con la despensa
+-- (se compara sin mayúsculas ni tildes); label es la presentación tal como se compró.
+-- purchase_id no es llave foránea a propósito: compra y precios se sincronizan por separado
+-- (también sin conexión) y pueden llegar en cualquier orden. La app ignora precios sin compra.
+create table if not exists public.purchase_items (
+  id uuid primary key default gen_random_uuid(),
+  household_id uuid not null references public.households(id) on delete cascade,
+  purchase_id uuid not null,
+  item_name text not null check (char_length(item_name) between 1 and 80),
+  label text not null default '' check (char_length(label) <= 120),
+  quantity numeric(12, 3) check (quantity is null or quantity > 0),
+  unit text check (unit in ('g', 'ml', 'und')),
+  pack smallint check (pack is null or pack between 1 and 1000),
+  units numeric(8, 3) not null default 1 check (units > 0),
+  price numeric(12, 2) not null check (price >= 0),
+  updated_at timestamptz not null default now()
+);
+create index if not exists purchase_items_household_idx on public.purchase_items (household_id);
+create index if not exists purchase_items_purchase_idx on public.purchase_items (purchase_id);
+
 -- Buzón de sugerencias. La app solo puede escribir; se leen en el panel (Table Editor → suggestions).
 create table if not exists public.suggestions (
   id uuid primary key default gen_random_uuid(),
@@ -126,7 +159,7 @@ drop table if exists public.ai_requests;
 do $$
 declare t text;
 begin
-  foreach t in array array['households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'categories'] loop
+  foreach t in array array['households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'categories', 'purchases', 'purchase_items'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
@@ -147,6 +180,8 @@ alter table public.chores enable row level security;
 alter table public.chore_logs enable row level security;
 alter table public.recipes enable row level security;
 alter table public.categories enable row level security;
+alter table public.purchases enable row level security;
+alter table public.purchase_items enable row level security;
 alter table public.suggestions enable row level security;
 
 -- Borra cualquier política que no sea de este archivo (p. ej. creadas a mano en el panel).
@@ -156,11 +191,11 @@ begin
   for p in
     select policyname, tablename from pg_policies
     where schemaname = 'public'
-      and tablename in ('households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'categories', 'suggestions')
+      and tablename in ('households', 'household_members', 'products', 'chores', 'chore_logs', 'recipes', 'categories', 'purchases', 'purchase_items', 'suggestions')
       and policyname not in (
         'households_select', 'households_insert', 'households_update', 'households_delete',
         'members_select', 'members_insert_owner', 'members_delete_self',
-        'products_all', 'chores_all', 'chore_logs_all', 'recipes_all', 'categories_all', 'suggestions_insert'
+        'products_all', 'chores_all', 'chore_logs_all', 'recipes_all', 'categories_all', 'purchases_all', 'purchase_items_all', 'suggestions_insert'
       )
   loop
     execute format('drop policy %I on public.%I', p.policyname, p.tablename);
@@ -221,6 +256,16 @@ create policy "recipes_all" on public.recipes for all to authenticated
 
 drop policy if exists "categories_all" on public.categories;
 create policy "categories_all" on public.categories for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+drop policy if exists "purchases_all" on public.purchases;
+create policy "purchases_all" on public.purchases for all to authenticated
+  using (public.is_household_member(household_id))
+  with check (public.is_household_member(household_id));
+
+drop policy if exists "purchase_items_all" on public.purchase_items;
+create policy "purchase_items_all" on public.purchase_items for all to authenticated
   using (public.is_household_member(household_id))
   with check (public.is_household_member(household_id));
 

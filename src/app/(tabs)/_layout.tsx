@@ -10,18 +10,21 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { useChoreReminders } from '@/hooks/use-chore-reminders';
 import { ChoresProvider, useChores } from '@/providers/chores-provider';
 import { InventoryProvider, useInventory } from '@/providers/inventory-provider';
+import { PricesProvider } from '@/providers/prices-provider';
 import { RecipesProvider, useRecipes } from '@/providers/recipes-provider';
 
 export default function TabsLayout() {
   return (
     <InventoryProvider>
-      <ChoresProvider>
-        <RecipesProvider>
-          <SharedTextReceiver />
-          <ChoreReminders />
-          <Tabs />
-        </RecipesProvider>
-      </ChoresProvider>
+      <PricesProvider>
+        <ChoresProvider>
+          <RecipesProvider>
+            <SharedTextReceiver />
+            <ChoreReminders />
+            <Tabs />
+          </RecipesProvider>
+        </ChoresProvider>
+      </PricesProvider>
     </InventoryProvider>
   );
 }

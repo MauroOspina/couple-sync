@@ -80,6 +80,13 @@ Con `react-native-android-widget` (maduro). `expo-widgets` de Expo en SDK 57 aú
 - **Antes de publicar**: correr `supabase/schema.sql`. Si la app sale antes, los productos dejan de sincronizar (columna `emoji`).
 - Pendiente de hablar: lista de deseos (electrodomésticos, decoración…).
 
+## Fase 7 · Precios de referencia (15 dic 2026)
+Objetivo: dejar el Sheet manual "Comparativo Mercado" y tener, al comprar, mín / máx / mediana / promedio por producto, comparando presentaciones en $/kg, $/L o $/und sin perder cuánto vale cada una.
+- **7.1 Base + importación (hecho, sin publicar)**: tablas `purchases` y `purchase_items` (`purchase_id` sin llave foránea a propósito: se sincronizan por separado). El historial del Sheet (14 compras, 488 precios, 188 productos) se revisa en las pestañas "Nest · Precios" / "Nest · Productos" del Sheet *Cuentas Mauro* y se importa con `feedback/import-precios.sql` (no va a git; scripts en `feedback/precios/`). El catálogo vive en el historial, **no** en la despensa: se enlaza por nombre (`matchKey`).
+- **App**: precio de referencia en cada fila del Mercado, estimado de la lista, "Precios de referencia" en el editor del producto, y al terminar el mercado la hoja "¿Cuánto costó?" (tienda, presentación y precio, todo corregible).
+- **Orden para publicar**: 1) `supabase/schema.sql` 2) `feedback/import-precios.sql` 3) push (OTA).
+- **7.2 Foto de la factura (build 1.3.0)**: camino A = lectura de texto en el teléfono (ML Kit, gratis, sin conexión) + emparejar líneas con productos, aprendiendo de cada corrección por tienda; camino B = "Leer con Gemini" (navegador, gratis) pegando la respuesta. Ambos llenan la misma hoja "¿Cuánto costó?". Factura electrónica: por ahora no.
+
 ## Fase 4 · Monetización (cuando haya usuarios)
 1. **Premium con RevenueCat** (gratis hasta cierto nivel de ingresos). Requiere build nuevo.
    - `npx expo install react-native-purchases` y su config plugin; producto de suscripción en Play Console.

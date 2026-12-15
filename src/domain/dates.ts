@@ -68,6 +68,13 @@ export function formatDayLabel(day: ISODate, today: ISODate): string {
   return day.slice(0, 4) === today.slice(0, 4) ? label : `${label} ${date.getFullYear()}`;
 }
 
+/** Fecha corta: "10 mar", o "10 mar 2025" si no es de este año. */
+export function formatShortDate(day: ISODate, today: ISODate): string {
+  const date = parseISODate(day);
+  const label = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  return day.slice(0, 4) === today.slice(0, 4) ? label : `${label} ${date.getFullYear()}`;
+}
+
 /** Hora local corta: "8:05 a. m.", "12:30 p. m.". */
 export function formatTime(iso: string): string {
   const date = new Date(iso);

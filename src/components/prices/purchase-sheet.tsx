@@ -1,8 +1,9 @@
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Linking, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, View } from 'react-native';
 
-import { AppText, Banner, Button, Chip, IconButton, Sheet, TextField } from '@/components/ui';
+import { ProductPicker } from '@/components/prices/product-picker';
+import { AppText, Banner, Button, Chip, Icon, IconButton, Sheet, TextField } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
 import { addDays, formatDayLabel, formatShortDate, todayISO } from '@/domain/dates';
 import { formatMoney, formatPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
@@ -53,7 +54,7 @@ const newKey = () => `l${(lineCounter += 1)}`;
 function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; onClose: () => void }) {
   const styles = useStyles();
   const { colors } = useAppTheme();
-  const { stores, statsFor, savePurchase, discardPurchase, matchReceipt, suggestReceipt } = usePrices();
+  const { stores, statsFor, savePurchase, discardPurchase, matchReceipt, suggestReceipt, searchProducts } = usePrices();
   const today = todayISO();
   const [store, setStore] = useState(pending?.purchase.store || stores[0] || '');
   const [date, setDate] = useState(pending?.purchase.purchasedOn ?? today);
@@ -65,6 +66,8 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
   const [fromReceipt, setFromReceipt] = useState(false);
   const [receiptTotal, setReceiptTotal] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Línea en la que se está cambiando el producto (las no reconocidas lo muestran siempre). */
+  const [editing, setEditing] = useState<string | null>(null);
 
   const lineFor = (name: string, presentation?: string): LineState => {
     const stats = statsFor(name);
@@ -290,21 +293,18 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
         return (
           <View key={line.key} style={[styles.line, line.review && styles.lineReview]}>
             <View style={styles.lineTop}>
-              {line.raw ? (
-                <View style={styles.flex}>
-                  <TextField
-                    value={line.name}
-                    onChangeText={name => update(line.key, { name, review: false })}
-                    placeholder="¿Qué producto es?"
-                    autoCapitalize="sentences"
-                    accessibilityLabel={`Producto de la línea ${line.raw}`}
-                  />
-                </View>
-              ) : (
-                <AppText variant="bodyStrong" style={styles.flex} numberOfLines={1}>
+              <Pressable
+                onPress={() => setEditing(current => (current === line.key ? null : line.key))}
+                style={({ pressed }) => [styles.flex, styles.nameButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={`Cambiar el producto ${line.name}`}
+                accessibilityHint="Busca en la despensa o escribe otro nombre"
+              >
+                <AppText variant="bodyStrong" style={styles.flex} numberOfLines={2}>
                   {line.name}
                 </AppText>
-              )}
+                <Icon name="edit" size={18} color={colors.textSubtle} />
+              </Pressable>
               <IconButton
                 icon="close"
                 variant="plain"
@@ -321,17 +321,23 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
             ) : null}
             <AppText variant="caption" tone={line.review ? 'muted' : 'subtle'}>
               {line.review
-                ? 'No lo reconocí. Elige uno de abajo o escribe el producto arriba.'
+                ? 'No lo reconocí: búscalo en la despensa, toca un parecido o escribe el nombre.'
                 : stats
                   ? `Última vez ${formatMoney(stats.last.price)}`
                   : 'Primera vez que se anota'}
             </AppText>
-            {line.review && line.raw ? (
-              <View style={styles.chips}>
-                {suggestReceipt(line.raw).map(option => (
-                  <Chip key={option} label={option} onPress={() => update(line.key, { name: option, review: false })} />
-                ))}
-              </View>
+            {line.review || editing === line.key ? (
+              <ProductPicker
+                key={`${line.key}-picker`}
+                suggestions={line.raw ? suggestReceipt(line.raw) : []}
+                search={searchProducts}
+                onPick={name => {
+                  update(line.key, { name, review: false });
+                  setEditing(null);
+                }}
+                onCancel={line.review ? undefined : () => setEditing(null)}
+                autoFocus={editing === line.key}
+              />
             ) : null}
             <View style={styles.inputs}>
               <View style={styles.flex}>
@@ -401,6 +407,8 @@ const useStyles = makeStyles(theme => ({
   line: { gap: spacing.xs },
   lineReview: { padding: spacing.sm, borderRadius: radius.md, backgroundColor: theme.colors.warningSoft },
   lineTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  nameButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44 },
+  pressed: { opacity: 0.6 },
   inputs: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   price: { width: 120 },
   flex: { flex: 1 },

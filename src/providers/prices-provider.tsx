@@ -11,7 +11,7 @@ import {
   type PurchaseItem,
   type PurchaseSource,
 } from '@/domain/prices';
-import { matchReceiptLine, receiptKey, suggestReceiptMatches } from '@/domain/receipt';
+import { matchReceiptLine, receiptKey, searchProducts, suggestReceiptMatches } from '@/domain/receipt';
 import { matchKey } from '@/domain/text';
 import { useSyncedCollection } from '@/hooks/use-synced-collection';
 import { createId } from '@/lib/id';
@@ -57,6 +57,8 @@ interface PricesContextValue {
   matchReceipt: (raw: string) => string | null;
   /** Productos parecidos a una línea de factura que no se reconoció, para elegir con un toque. */
   suggestReceipt: (raw: string) => string[];
+  /** Productos de la despensa (primero) y del historial que coinciden con lo escrito. */
+  searchProducts: (query: string) => string[];
 }
 
 const PricesContext = createContext<PricesContextValue | null>(null);
@@ -80,8 +82,10 @@ export function PricesProvider({ children }: PropsWithChildren) {
   const { products } = useInventory();
   const candidates = useMemo(() => {
     const names = new Map<string, string>();
-    for (const name of [...items.map(item => item.itemName), ...products.map(product => product.name)]) {
-      if (name.trim()) names.set(matchKey(name), name.trim());
+    // La despensa primero (y con su nombre), luego lo que solo está en el historial de compras.
+    for (const name of [...products.map(product => product.name), ...items.map(item => item.itemName)]) {
+      const key = matchKey(name);
+      if (name.trim() && !names.has(key)) names.set(key, name.trim());
     }
     return [...names.values()];
   }, [items, products]);
@@ -154,6 +158,7 @@ export function PricesProvider({ children }: PropsWithChildren) {
       },
       matchReceipt: raw => matchReceiptLine(raw, candidates, learned),
       suggestReceipt: raw => suggestReceiptMatches(raw, candidates),
+      searchProducts: query => searchProducts(query, candidates),
     };
   }, [
     purchasesReady,

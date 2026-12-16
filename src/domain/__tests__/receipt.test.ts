@@ -8,6 +8,7 @@ import {
   rowsFromOcr,
   suggestReceiptMatches,
   similarity,
+  searchProducts,
   type OcrLine,
 } from '@/domain/receipt';
 
@@ -252,5 +253,18 @@ describe('encabezado pegado al primer producto', () => {
   it('el encabezado solo no es un producto', () => {
     const receipt = parseReceiptRows(['#I CAN UM VALOR U CODIGO DESCRIPCION VALOR ID', '1 1 UN 15,950 7700304598816 HELADO DE YOG 15,950 A']);
     expect(receipt.lines).toHaveLength(1);
+  });
+});
+
+describe('buscar productos por nombre', () => {
+  const pantry = ['Jamón Serrano', 'Jamón', 'Queso campesino', 'Quesillo', 'Pan tajado mantequilla', 'Helado de yogurt'];
+  it('cada palabra escrita es el comienzo de una palabra del nombre, sin tildes', () => {
+    expect(searchProducts('jam ser', pantry)).toEqual(['Jamón Serrano']);
+    expect(searchProducts('JAMON', pantry)).toEqual(['Jamón Serrano', 'Jamón']);
+    expect(searchProducts('mante', pantry)).toEqual(['Pan tajado mantequilla']);
+    expect(searchProducts('', pantry)).toEqual([]);
+  });
+  it('primero los que empiezan por lo escrito', () => {
+    expect(searchProducts('que', ['Pan de queso', 'Queso campesino', 'Quesillo'])).toEqual(['Queso campesino', 'Quesillo', 'Pan de queso']);
   });
 });

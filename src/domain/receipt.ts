@@ -367,6 +367,23 @@ export function suggestReceiptMatches(raw: string, candidates: string[], limit =
     .map(entry => entry.name);
 }
 
+/**
+ * Busca productos por nombre para elegir con un toque: cada palabra escrita debe ser el comienzo de
+ * alguna palabra del nombre, sin importar tildes ("jam ser" → "Jamón Serrano"). Primero los que
+ * empiezan por lo escrito; si no, en el orden recibido (la despensa va primero).
+ */
+export function searchProducts(query: string, candidates: string[], limit = 8): string[] {
+  const words = normalizeText(query).split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const wordsOf = (name: string) => normalizeText(name).split(/[^a-z0-9]+/).filter(Boolean);
+  return candidates
+    .map((name, index) => ({ name, index, parts: wordsOf(name) }))
+    .filter(entry => words.every(word => entry.parts.some(part => part.startsWith(word))))
+    .sort((a, b) => Number(!a.parts[0]?.startsWith(words[0])) - Number(!b.parts[0]?.startsWith(words[0])) || a.index - b.index)
+    .slice(0, limit)
+    .map(entry => entry.name);
+}
+
 export interface ReceiptAssignment {
   line: ReceiptLine;
   /** Producto del hogar, o `null` si no se reconoció (la persona elige el nombre). */

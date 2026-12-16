@@ -27,18 +27,7 @@ export function ProductPicker({ suggestions, search, onPick, onCancel, autoFocus
 
   return (
     <View style={styles.picker}>
-      <TextField
-        icon="search"
-        value={query}
-        onChangeText={setQuery}
-        onClear={() => setQuery('')}
-        placeholder="Busca en la despensa o escribe el nombre"
-        autoCapitalize="sentences"
-        autoFocus={autoFocus}
-        returnKeyType="done"
-        onSubmitEditing={() => (results.length === 1 ? onPick(results[0]) : typed ? onPick(typed) : undefined)}
-        accessibilityLabel="Buscar producto"
-      />
+      {/* La lista va arriba del buscador: abajo la tapa el teclado mientras se escribe. */}
       {results.length > 0 ? (
         <View style={styles.chips}>
           {results.map(name => (
@@ -54,6 +43,18 @@ export function ProductPicker({ suggestions, search, onPick, onCancel, autoFocus
         {typed && !exact ? <Button label={`Usar «${typed}»`} icon="check" variant="secondary" compact onPress={() => onPick(typed)} /> : null}
         {onCancel ? <Button label="Cancelar" variant="ghost" compact onPress={onCancel} /> : null}
       </View>
+      <TextField
+        icon="search"
+        value={query}
+        onChangeText={setQuery}
+        onClear={() => setQuery('')}
+        placeholder="Busca en la despensa o escribe el nombre"
+        autoCapitalize="sentences"
+        autoFocus={autoFocus}
+        returnKeyType="done"
+        onSubmitEditing={() => (results.length === 1 ? onPick(results[0]) : typed ? onPick(typed) : undefined)}
+        accessibilityLabel="Buscar producto"
+      />
     </View>
   );
 }

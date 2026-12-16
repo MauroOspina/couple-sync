@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Linking, View } from 'react-native';
 
 import { AppText, Banner, Button, Chip, IconButton, Sheet, TextField } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
-import { addDays, formatShortDate, todayISO } from '@/domain/dates';
+import { addDays, formatDayLabel, formatShortDate, todayISO } from '@/domain/dates';
 import { formatMoney, formatPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
 import { assignReceipt, parsePastedReceipt, receiptPrompt, type Receipt } from '@/domain/receipt';
 import { capitalize } from '@/domain/text';
@@ -84,7 +84,10 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
 
   const addLine = () => {
     const name = capitalize(newName);
-    if (!name) return;
+    if (!name) {
+      Alert.alert('Escribe el producto', 'Escribe primero el nombre en "Agregar algo de la factura" y luego toca +.');
+      return;
+    }
     setLines(current => [...current, lineFor(name)]);
     setNewName('');
   };
@@ -208,7 +211,6 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
     ]);
   };
 
-  const dateOptions = [...new Set([today, addDays(today, -1), addDays(today, -2), date])].sort().reverse();
   const totalMismatch = receiptTotal !== null && Math.abs(receiptTotal - total) >= 1;
 
   return (
@@ -262,15 +264,24 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
         <AppText variant="label" tone="muted">
           Fecha
         </AppText>
+        <View style={styles.dateRow}>
+          <IconButton icon="back" variant="tonal" size={36} accessibilityLabel="Día anterior" onPress={() => setDate(addDays(date, -1))} />
+          <AppText variant="bodyStrong" style={styles.dateLabel} accessibilityLiveRegion="polite">
+            {formatDayLabel(date, today)}
+          </AppText>
+          <IconButton
+            icon="chevronRight"
+            variant="tonal"
+            size={36}
+            accessibilityLabel="Día siguiente"
+            disabled={date >= today}
+            onPress={() => setDate(addDays(date, 1))}
+          />
+        </View>
         <View style={styles.chips}>
-          {dateOptions.map(option => (
-            <Chip
-              key={option}
-              label={option === today ? 'Hoy' : option === addDays(today, -1) ? 'Ayer' : formatShortDate(option, today)}
-              selected={option === date}
-              onPress={() => setDate(option)}
-            />
-          ))}
+          <Chip label="Hoy" selected={date === today} onPress={() => setDate(today)} />
+          <Chip label="Ayer" selected={date === addDays(today, -1)} onPress={() => setDate(addDays(today, -1))} />
+          <Chip label="Hace una semana" selected={date === addDays(today, -7)} onPress={() => setDate(addDays(today, -7))} />
         </View>
       </View>
 
@@ -369,6 +380,8 @@ const useStyles = makeStyles(theme => ({
   gemini: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: theme.colors.surfaceAlt },
   group: { gap: spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  dateLabel: { flex: 1, textAlign: 'center' },
   line: { gap: spacing.xs },
   lineReview: { padding: spacing.sm, borderRadius: radius.md, backgroundColor: theme.colors.warningSoft },
   lineTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

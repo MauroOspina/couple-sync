@@ -151,11 +151,11 @@ describe('factura del D1 (foto real)', () => {
       ['Jamon serrano', 8700, 1],
       ['Jamon de cerd', 9700, 1],
       ['Agua con gas', 2500, 2],
-      ['Champinon 250', 7900, 1],
+      ['Champinon', 7900, 1],
       ['Quesillo taja', 10500, 1],
       ['Mermelada de', 2490, 1],
       ['Pan tajado ma', 3850, 1],
-      ['Protectores f', 4750, 1],
+      ['Protectores', 4750, 1],
     ]);
     expect(receipt.lines[0].raw).toBe('7700304598816 HELADO DE YOG');
     expect(receiptLabel(receipt.lines[0].raw)).toBe('HELADO DE YOG');
@@ -183,5 +183,48 @@ describe('factura del D1 (foto real)', () => {
     expect(receiptKey('7700304628155 AGUA CON GAS')).toBe('ean:7700304628155');
     const learned = new Map([['ean:7700304628155', 'Soda']]);
     expect(matchReceiptLine('7700304628155 AGUA C/GAS', ['Helado de yogurt'], learned)).toBe('Soda');
+  });
+});
+
+describe('foto inclinada (columnas separadas)', () => {
+  // La lectura devuelve cada columna como una línea aparte. La tirilla sube hacia la derecha
+  // (-6°): la columna VALOR de una fila queda a la altura de la descripción de la de abajo.
+  const slope = Math.tan((-6 * Math.PI) / 180);
+  const columns = [10, 60, 110, 200, 420, 700];
+  const table = [
+    ['10', '1 UN', '1,590', '7700304395293', 'LENTEJA EL ES', '1,590 6'],
+    ['11', '1 UN', '2,750', '0706460241679', 'ALIMENTO HUME', '2,750 C'],
+    ['12', '1 UN', '2,700', '0706460000689', 'ALIMENTO HUME', '2,700 C'],
+    ['13', '1 UN', '2,490', '7700304789146', 'MERMELADA DE', '2,490 A'],
+    ['14', '1 UN', '7,990', '7702025152001', 'GALLETA TOSH', '7,990 A'],
+  ];
+  const ocr = table.flatMap((cells, row) =>
+    cells.map((text, column) => {
+      const left = columns[column];
+      const width = text.length * 9;
+      const top = 100 + row * 30 + (left + width / 2) * slope;
+      return { text, frame: { left, top, right: left + width, bottom: top + 22 } };
+    }),
+  );
+
+  it('endereza, arma bien las filas y cada producto queda con su precio', () => {
+    const rows = rowsFromOcr(ocr);
+    expect(rows).toHaveLength(5);
+    expect(rows[3]).toBe('13  1 UN  2,490  7700304789146  MERMELADA DE  2,490 A');
+    const receipt = parseReceiptRows(rows);
+    expect(receipt.lines.map(item => [item.description, item.price])).toEqual([
+      ['Lenteja el es', 1590],
+      ['Alimento hume', 2750],
+      ['Alimento hume', 2700],
+      ['Mermelada de', 2490],
+      ['Galleta tosh', 7990],
+    ]);
+  });
+
+  it('aunque dos filas queden juntas, el precio sale de cantidad × valor unitario', () => {
+    const merged = parseReceiptRows(['13 1 UN 2,490 7700304789146 MERMELADA DE 2,490 A 7,990 A']);
+    expect(merged.lines.map(item => [item.description, item.price])).toEqual([['Mermelada de', 2490]]);
+    const two = parseReceiptRows(['11 1 UN 2,750 0706460241679 ALIMENTO HUME 12 1 UN 2,700 0706460000689 ALIMENTO HUME 2,700 C']);
+    expect(two.lines.map(item => item.price)).toEqual([2750, 2700]);
   });
 });

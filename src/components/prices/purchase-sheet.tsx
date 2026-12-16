@@ -313,9 +313,18 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
                 onPress={() => setLines(current => current.filter(item => item.key !== line.key))}
               />
             </View>
-            <AppText variant="caption" tone="subtle" numberOfLines={1}>
-              {line.raw ? `Factura: ${receiptLabel(line.raw)}${line.units > 1 ? ` · ${line.units} und` : ''} · ` : ''}
-              {line.review ? 'No lo reconocí: ¿cuál es?' : stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún'}
+            {line.raw ? (
+              <AppText variant="caption" tone="subtle" numberOfLines={2}>
+                Factura: {receiptLabel(line.raw)}
+                {line.units > 1 ? ` · ${line.units} und` : ''}
+              </AppText>
+            ) : null}
+            <AppText variant="caption" tone={line.review ? 'muted' : 'subtle'}>
+              {line.review
+                ? 'No lo reconocí. Elige uno de abajo o escribe el producto arriba.'
+                : stats
+                  ? `Última vez ${formatMoney(stats.last.price)}`
+                  : 'Primera vez que se anota'}
             </AppText>
             {line.review && line.raw ? (
               <View style={styles.chips}>

@@ -56,29 +56,52 @@ export function detectStore(rows: string[]): string | null {
 }
 
 /**
- * Junta en una fila las líneas que están a la misma altura (la descripción y el precio suelen
- * venir en bloques distintos) y las ordena de izquierda a derecha.
+ * Arma las filas de la factura. La lectura del teléfono devuelve las columnas por separado (número,
+ * cantidad, código, descripción, valor) y la foto casi nunca está derecha: primero se calcula la
+ * inclinación (el ángulo con el que más líneas quedan alineadas en filas) y luego se agrupan las
+ * líneas por altura ya enderezada, de izquierda a derecha.
  */
 export function rowsFromOcr(lines: OcrLine[]): string[] {
   const valid = lines.filter(line => line.text.trim() && line.frame.bottom > line.frame.top);
   if (valid.length === 0) return [];
   const heights = valid.map(line => line.frame.bottom - line.frame.top).sort((a, b) => a - b);
-  const tolerance = heights[Math.floor(heights.length / 2)] * 0.6;
-  const center = (line: OcrLine) => (line.frame.top + line.frame.bottom) / 2;
+  const height = heights[Math.floor(heights.length / 2)];
+  const points = valid.map(line => ({
+    line,
+    x: (line.frame.left + line.frame.right) / 2,
+    y: (line.frame.top + line.frame.bottom) / 2,
+  }));
 
-  const rows: { center: number; lines: OcrLine[] }[] = [];
-  for (const line of [...valid].sort((a, b) => center(a) - center(b))) {
-    const row = rows.find(candidate => Math.abs(candidate.center - center(line)) <= tolerance);
-    if (row) {
-      row.lines.push(line);
-      row.center = row.lines.reduce((sum, item) => sum + center(item), 0) / row.lines.length;
-    } else {
-      rows.push({ center: center(line), lines: [line] });
+  /** Agrupa por altura enderezada con una pendiente dada (Δy por cada píxel a la derecha). */
+  const group = (slope: number, tolerance: number) => {
+    const sorted = points.map(point => ({ ...point, level: point.y - point.x * slope })).sort((a, b) => a.level - b.level);
+    const rows: { level: number; items: typeof sorted }[] = [];
+    for (const point of sorted) {
+      const last = rows[rows.length - 1];
+      if (last && point.level - last.level <= tolerance) {
+        last.items.push(point);
+        last.level = last.items.reduce((sum, item) => sum + item.level, 0) / last.items.length;
+      } else {
+        rows.push({ level: point.level, items: [point] });
+      }
     }
+    return rows;
+  };
+
+  // El ángulo correcto es el que deja menos filas (las columnas de una misma fila se alinean).
+  let best = { slope: 0, rows: Number.POSITIVE_INFINITY };
+  for (let degrees = -10; degrees <= 10.001; degrees += 0.25) {
+    const slope = Math.tan((degrees * Math.PI) / 180);
+    const count = group(slope, height * 0.45).length;
+    if (count < best.rows || (count === best.rows && Math.abs(slope) < Math.abs(best.slope))) best = { slope, rows: count };
   }
-  return rows
-    .sort((a, b) => a.center - b.center)
-    .map(row => row.lines.sort((a, b) => a.frame.left - b.frame.left).map(line => line.text.trim()).join('  '));
+
+  return group(best.slope, height * 0.5).map(row =>
+    row.items
+      .sort((a, b) => a.line.frame.left - b.line.frame.left)
+      .map(item => item.line.text.trim())
+      .join('  '),
+  );
 }
 
 /** Letras, incluidas tildes y ñ (sin `\p{L}`, por compatibilidad con el motor JS del teléfono). */
@@ -91,12 +114,13 @@ const MONEY = String.raw`\$?\s?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\$?\s?\d{3,7}
 /** Precio al final de la fila; después puede venir el tipo de IVA: una letra o un número ("2,500 A", "7,900 6"). */
 const TRAILING_PRICE = new RegExp(`(-?(?:${MONEY}))(?:\\s+[A-Z0-9*])?\\s*$`, 'i');
 /**
- * Fila de caja (D1, Ara y otros POS): "#  CANT UM  VALOR_U  CÓDIGO  DESCRIPCIÓN  VALOR  ID".
- * Ej: "4  2 UN  1,250  7700304628155  AGUA CON GAS  2,500  A".
+ * Producto en una fila de caja (D1, Ara y otros POS): "CANT UM  VALOR_U  CÓDIGO  DESCRIPCIÓN".
+ * Ej: "4  2 UN  1,250  7700304628155  AGUA CON GAS  2,500  A". El precio se calcula como
+ * cantidad × valor unitario, así no depende de la columna VALOR (que con la foto inclinada se corre).
  */
-const POS_ROW = new RegExp(
-  `^\\s*(?:\\d{1,3}\\s+)?(\\d+(?:[.,]\\d+)?)\\s*(UN|UND|UNID|KG|KL|LB|GR)\\s+(?:${MONEY})\\s+(\\d{6,14})\\s+(.+?)\\s+(${MONEY})(?:\\s+[A-Z0-9*])?\\s*$`,
-  'i',
+const POS_ITEM = new RegExp(
+  `(?:^|\\s)(\\d+(?:[.,]\\d+)?)\\s*(UN|UND|UNID|KG|KL|LB)\\s+(${MONEY})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s+\\d{1,3}\\s+\\d+(?:[.,]\\d+)?\\s*(?:UN|UND|UNID|KG|KL|LB)\\b|\\s*$)`,
+  'gi',
 );
 /** Encabezado de la tabla de productos: lo de arriba (tienda, cliente, fecha) no son productos. */
 const HEADER = /descripci[oó]n|art[ií]culo|producto|detalle/i;
@@ -112,7 +136,10 @@ function cleanDescription(text: string): string {
   const clean = text
     .replace(new RegExp(CODE.source, 'g'), ' ')
     .replace(QUANTITY_TIMES, ' ')
-    .replace(/^\s*\d{1,3}\s+/, '')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:un|und|unid)\b/gi, ' ')
+    .replace(/\$?\s?\b\d{1,3}(?:[.,]\d{3})+\b/g, ' ')
+    .replace(/^(?:\s*\d{1,3}\b)+/, '')
+    .replace(/\s[a-z0-9*]\s*$/i, '')
     .replace(NOT_TEXT, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -133,23 +160,24 @@ function quantityInfo(text: string): { units: number; presentation: string } {
   return { units: times ? Number(times[1]) : 1, presentation: '' };
 }
 
-/** Una fila de caja ("4  2 UN  1,250  7700…  AGUA CON GAS  2,500  A"), o `null` si no tiene esa forma. */
-function posLine(text: string): ReceiptLine | null {
-  const match = POS_ROW.exec(text);
-  if (!match) return null;
-  const [, rawQuantity, unit, code, rawDescription, rawPrice] = match;
-  const price = parseMoney(rawPrice);
-  const description = cleanDescription(rawDescription);
-  if (!price || !description) return null;
-  const quantity = Number(rawQuantity.replace(',', '.'));
-  const weighed = /^(kg|kl)$/i.test(unit);
-  return {
-    raw: `${code} ${rawDescription.trim()}`,
-    description,
-    price,
-    units: weighed || !Number.isFinite(quantity) || quantity < 1 ? 1 : Math.round(quantity),
-    presentation: weighed ? `${Math.round(quantity * 1000)} g` : '',
-  };
+/** Productos de una fila de caja (puede haber más de uno si la foto juntó dos filas). */
+function posItems(text: string): ReceiptLine[] {
+  const items: ReceiptLine[] = [];
+  for (const [, rawQuantity, unit, rawUnitPrice, code, rawDescription] of text.matchAll(POS_ITEM)) {
+    const unitPrice = parseMoney(rawUnitPrice);
+    const description = cleanDescription(rawDescription);
+    const quantity = Number(rawQuantity.replace(',', '.'));
+    if (!unitPrice || !description || !Number.isFinite(quantity) || quantity <= 0) continue;
+    const weighed = /^(kg|kl)$/i.test(unit);
+    items.push({
+      raw: `${code} ${rawDescription.trim()}`,
+      description,
+      price: Math.round(unitPrice * quantity),
+      units: weighed ? 1 : Math.max(1, Math.round(quantity)),
+      presentation: weighed ? `${Math.round(quantity * 1000)} g` : '',
+    });
+  }
+  return items;
 }
 
 /**
@@ -178,9 +206,9 @@ export function parseReceiptRows(rows: string[]): Receipt {
       if (discount && last) last.price = Math.max(0, last.price - discount);
       continue;
     }
-    const pos = posLine(text);
-    if (pos) {
-      lines.push(pos);
+    const pos = posItems(text);
+    if (pos.length > 0) {
+      lines.push(...pos);
       waiting = null;
       continue;
     }

@@ -1,39 +1,37 @@
 import { useState } from 'react';
 import { Alert, View } from 'react-native';
 
-import { AppText, Button, Chip, Sheet, TextField } from '@/components/ui';
+import { AppText, Button, Chip, IconButton, Sheet, TextField } from '@/components/ui';
 import { spacing } from '@/constants/theme';
-import { formatMoney, formatPresentation, parseMoney, parsePresentation } from '@/domain/prices';
+import { addDays, formatShortDate, todayISO } from '@/domain/dates';
+import { formatMoney, formatPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
+import { capitalize } from '@/domain/text';
 import { makeStyles } from '@/hooks/use-app-theme';
 import { usePrices, type PurchaseItemDraft } from '@/providers/prices-provider';
 
-/** Un producto comprado, tal como llega al formulario (de la lista del mercado o, luego, de una factura). */
-export interface PurchaseLineInput {
-  name: string;
-  /** Presentación sugerida ("1 kg"); si falta, se usa la de la última compra. */
-  presentation?: string;
-  price?: number;
-}
-
 interface PurchaseSheetProps {
   visible: boolean;
-  lines: PurchaseLineInput[];
-  title?: string;
+  /** Compra pendiente a completar. Sin ella, se anota una factura nueva desde cero. */
+  pending?: PendingPurchase | null;
   onClose: () => void;
-  /** Botón extra al final, p. ej. "Deshacer mercado". */
-  secondaryAction?: { label: string; onPress: () => void };
 }
 
-/** Anotar lo que se pagó en una compra. Todo se puede corregir antes de guardar; lo vacío no se guarda. */
-export function PurchaseSheet({ visible, lines, title = '¿Cuánto costó?', onClose, secondaryAction }: PurchaseSheetProps) {
+/**
+ * Anotar lo que se pagó en una compra, con la factura en la mano. Todo se corrige antes de guardar:
+ * tienda, fecha, productos (se pueden agregar o quitar), presentación y precio.
+ */
+export function PurchaseSheet({ visible, pending, onClose }: PurchaseSheetProps) {
+  const date = pending ? formatShortDate(pending.purchase.purchasedOn, todayISO()) : null;
   return (
-    <Sheet visible={visible} onClose={onClose} title={title}>
-      {visible ? <PurchaseForm lines={lines} onClose={onClose} secondaryAction={secondaryAction} /> : null}
+    <Sheet visible={visible} onClose={onClose} title={date ? `Compra del ${date}` : 'Anotar una factura'}>
+      {visible ? <PurchaseForm key={pending?.purchase.id ?? 'nueva'} pending={pending ?? null} onClose={onClose} /> : null}
     </Sheet>
   );
 }
 
 interface LineState {
+  key: string;
+  id?: string;
   name: string;
   presentation: string;
   price: string;
@@ -41,42 +39,99 @@ interface LineState {
   hint: string;
 }
 
-function PurchaseForm({ lines, onClose, secondaryAction }: Omit<PurchaseSheetProps, 'visible' | 'title'>) {
+let lineCounter = 0;
+const newKey = () => `l${(lineCounter += 1)}`;
+
+function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; onClose: () => void }) {
   const styles = useStyles();
-  const { stores, statsFor, savePurchase } = usePrices();
-  const [store, setStore] = useState(stores[0] ?? '');
-  const [state, setState] = useState<LineState[]>(() =>
-    lines.map(line => {
-      const stats = statsFor(line.name);
-      return {
-        name: line.name,
-        presentation: line.presentation ?? (stats ? formatPresentation(stats.last) : ''),
-        price: line.price ? String(line.price) : '',
-        hint: stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún',
-      };
-    }),
+  const { stores, statsFor, savePurchase, discardPurchase } = usePrices();
+  const today = todayISO();
+  const [store, setStore] = useState(pending?.purchase.store || stores[0] || '');
+  const [date, setDate] = useState(pending?.purchase.purchasedOn ?? today);
+  const [newName, setNewName] = useState('');
+
+  const lineFor = (name: string, presentation?: string, id?: string, price?: number | null): LineState => {
+    const stats = statsFor(name);
+    return {
+      key: newKey(),
+      id,
+      name,
+      presentation: presentation || (stats ? formatPresentation(stats.last) : ''),
+      price: price ? String(price) : '',
+      hint: stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún',
+    };
+  };
+
+  const [lines, setLines] = useState<LineState[]>(() =>
+    (pending?.items ?? []).map(item => lineFor(item.itemName, formatPresentation(item), item.id, item.price)),
   );
 
-  const update = (index: number, patch: Partial<LineState>) =>
-    setState(current => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+  const update = (key: string, patch: Partial<LineState>) =>
+    setLines(current => current.map(line => (line.key === key ? { ...line, ...patch } : line)));
 
-  const total = state.reduce((sum, line) => sum + (parseMoney(line.price) ?? 0), 0);
-  const filled = state.filter(line => parseMoney(line.price) !== null).length;
+  const addLine = () => {
+    const name = capitalize(newName);
+    if (!name) return;
+    setLines(current => [...current, lineFor(name)]);
+    setNewName('');
+  };
+
+  const total = lines.reduce((sum, line) => sum + (parseMoney(line.price) ?? 0), 0);
+  const filled = lines.filter(line => parseMoney(line.price) !== null).length;
 
   const save = () => {
     if (filled === 0) {
-      Alert.alert('Sin precios', 'Escribe al menos un precio, o toca "Omitir".');
+      Alert.alert('Sin precios', 'Escribe al menos un precio. Si no la vas a anotar, toca "Después".');
       return;
     }
-    const items: PurchaseItemDraft[] = state.flatMap(line => {
-      const price = parseMoney(line.price);
-      if (price === null) return [];
-      const { quantity, unit, pack } = parsePresentation(line.presentation);
-      return [{ itemName: line.name, label: [line.name, line.presentation.trim()].filter(Boolean).join(' '), quantity, unit, pack, units: 1, price }];
-    });
-    savePurchase({ store, items });
-    onClose();
+    const commit = () => {
+      const items: PurchaseItemDraft[] = lines.map(line => {
+        const { quantity, unit, pack } = parsePresentation(line.presentation);
+        return {
+          id: line.id,
+          itemName: line.name,
+          label: [line.name, line.presentation.trim()].filter(Boolean).join(' '),
+          quantity,
+          unit,
+          pack,
+          units: 1,
+          price: parseMoney(line.price),
+        };
+      });
+      savePurchase({ id: pending?.purchase.id, store, purchasedOn: date, items });
+      onClose();
+    };
+    const empty = lines.length - filled;
+    if (empty > 0) {
+      Alert.alert(
+        `${empty} sin precio`,
+        `${empty === 1 ? 'Ese producto no quedará' : 'Esos productos no quedarán'} en la compra. ¿Guardar así?`,
+        [
+          { text: 'Seguir anotando', style: 'cancel' },
+          { text: 'Guardar', onPress: commit },
+        ],
+      );
+      return;
+    }
+    commit();
   };
+
+  const discard = () => {
+    if (!pending) return;
+    Alert.alert('¿Descartar esta compra?', 'Se borra la compra pendiente; la despensa no cambia.', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Descartar',
+        style: 'destructive',
+        onPress: () => {
+          discardPurchase(pending.purchase.id);
+          onClose();
+        },
+      },
+    ]);
+  };
+
+  const dateOptions = [...new Set([today, addDays(today, -1), addDays(today, -2), date])].sort().reverse();
 
   return (
     <>
@@ -89,12 +144,29 @@ function PurchaseForm({ lines, onClose, secondaryAction }: Omit<PurchaseSheetPro
         </View>
       ) : null}
 
+      <View style={styles.group}>
+        <AppText variant="label" tone="muted">
+          Fecha
+        </AppText>
+        <View style={styles.chips}>
+          {dateOptions.map(option => (
+            <Chip
+              key={option}
+              label={option === today ? 'Hoy' : option === addDays(today, -1) ? 'Ayer' : formatShortDate(option, today)}
+              selected={option === date}
+              onPress={() => setDate(option)}
+            />
+          ))}
+        </View>
+      </View>
+
       <AppText variant="caption" tone="subtle">
-        Escribe lo que pagaste por cada uno y su presentación (1 kg, 6 und, 500 ml). Lo que dejes vacío no se guarda.
+        Con la factura en la mano: el precio de cada producto y su presentación (1 kg, 6 und, 500 ml). Lo que quede sin precio no se
+        guarda.
       </AppText>
 
-      {state.map((line, index) => (
-        <View key={`${line.name}-${index}`} style={styles.line}>
+      {lines.map(line => (
+        <View key={line.key} style={styles.line}>
           <View style={styles.lineTop}>
             <AppText variant="bodyStrong" style={styles.flex} numberOfLines={1}>
               {line.name}
@@ -102,12 +174,19 @@ function PurchaseForm({ lines, onClose, secondaryAction }: Omit<PurchaseSheetPro
             <AppText variant="caption" tone="subtle">
               {line.hint}
             </AppText>
+            <IconButton
+              icon="close"
+              variant="plain"
+              size={32}
+              accessibilityLabel={`Quitar ${line.name} de la compra`}
+              onPress={() => setLines(current => current.filter(item => item.key !== line.key))}
+            />
           </View>
           <View style={styles.inputs}>
             <View style={styles.flex}>
               <TextField
                 value={line.presentation}
-                onChangeText={presentation => update(index, { presentation })}
+                onChangeText={presentation => update(line.key, { presentation })}
                 placeholder="Presentación"
                 autoCorrect={false}
                 accessibilityLabel={`Presentación de ${line.name}`}
@@ -116,7 +195,7 @@ function PurchaseForm({ lines, onClose, secondaryAction }: Omit<PurchaseSheetPro
             <View style={styles.price}>
               <TextField
                 value={line.price}
-                onChangeText={price => update(index, { price })}
+                onChangeText={price => update(line.key, { price })}
                 placeholder="$"
                 keyboardType="number-pad"
                 accessibilityLabel={`Precio de ${line.name}`}
@@ -126,23 +205,38 @@ function PurchaseForm({ lines, onClose, secondaryAction }: Omit<PurchaseSheetPro
         </View>
       ))}
 
+      <View style={styles.inputs}>
+        <View style={styles.flex}>
+          <TextField
+            value={newName}
+            onChangeText={setNewName}
+            placeholder="Agregar algo de la factura"
+            autoCapitalize="sentences"
+            returnKeyType="done"
+            onSubmitEditing={addLine}
+          />
+        </View>
+        <IconButton icon="add" variant="tonal" accessibilityLabel="Agregar a la compra" onPress={addLine} />
+      </View>
+
       <AppText variant="heading" style={styles.total}>
         Total: {formatMoney(total)}
       </AppText>
       <View style={styles.actions}>
         <Button label={`Guardar compra${filled ? ` · ${filled}` : ''}`} icon="check" onPress={save} />
-        <Button label="Omitir" variant="ghost" onPress={onClose} />
-        {secondaryAction ? <Button label={secondaryAction.label} variant="ghost" onPress={secondaryAction.onPress} /> : null}
+        <Button label="Después" variant="ghost" onPress={onClose} />
+        {pending ? <Button label="Descartar compra" icon="delete" variant="ghost" onPress={discard} /> : null}
       </View>
     </>
   );
 }
 
 const useStyles = makeStyles(() => ({
+  group: { gap: spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   line: { gap: spacing.xs },
   lineTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  inputs: { flexDirection: 'row', gap: spacing.sm },
+  inputs: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   price: { width: 120 },
   flex: { flex: 1 },
   total: { textAlign: 'right' },

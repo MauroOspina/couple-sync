@@ -44,7 +44,7 @@ export const purchaseItemsAdapter: CollectionAdapter<PurchaseItem> = {
     unit: toPriceUnit(row.unit),
     pack: asAmount(row.pack),
     units: asAmount(row.units) ?? 1,
-    price: asAmount(row.price) ?? 0,
+    price: asAmount(row.price),
     updatedAt: asNullableString(row.updated_at),
   }),
   toRow: (item, householdId) => ({

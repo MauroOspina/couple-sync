@@ -4,11 +4,25 @@ import { Alert, Keyboard, Pressable, RefreshControl, SectionList, Share, View } 
 import { AddItemBar } from '@/components/inventory/add-item-bar';
 import { ProductEditSheet } from '@/components/inventory/product-edit-sheet';
 import { ProductRow } from '@/components/inventory/product-row';
-import { PurchaseSheet, type PurchaseLineInput } from '@/components/prices/purchase-sheet';
-import { AppText, Button, EmptyState, IconButton, LoadingView, ProgressBar, Screen, ScreenHeader, SectionTitle, Snackbar } from '@/components/ui';
+import { PurchaseSheet } from '@/components/prices/purchase-sheet';
+import {
+  AppText,
+  Button,
+  Card,
+  EmptyState,
+  Icon,
+  IconButton,
+  LoadingView,
+  ProgressBar,
+  Screen,
+  ScreenHeader,
+  SectionTitle,
+  Snackbar,
+} from '@/components/ui';
 import { DEFAULT_CATEGORY } from '@/constants/catalog';
 import { spacing } from '@/constants/theme';
 import { formatShoppingList, groupByCategory, isInCart, splitMarket, type Product } from '@/domain/inventory';
+import { formatShortDate, todayISO } from '@/domain/dates';
 import { estimateList, formatMoney, priceHint } from '@/domain/prices';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
 import { useRefresh } from '@/hooks/use-refresh';
@@ -31,9 +45,9 @@ export default function MarketScreen() {
   const [showOffList, setShowOffList] = useState(false);
   /** Lo último que se sacó de la lista, para poder deshacerlo. */
   const [removed, setRemoved] = useState<Product | null>(null);
-  /** Mercado recién terminado: lo comprado, para anotar precios, y cómo deshacerlo. */
-  const [finished, setFinished] = useState<{ lines: PurchaseLineInput[]; undo: () => void } | null>(null);
-  const { statsFor, stats } = usePrices();
+  /** Compra cuyos precios se están anotando: una pendiente (su id) o una factura nueva. */
+  const [annotating, setAnnotating] = useState<string | 'new' | null>(null);
+  const { statsFor, stats, pending, startPurchase, discardPurchase } = usePrices();
 
   useEffect(() => {
     if (!removed) return;
@@ -67,8 +81,24 @@ export default function MarketScreen() {
         text: 'Terminar',
         onPress: () => {
           const { items, undo } = finishShopping();
-          // La despensa ya quedó al día; ahora, si quieren, se anotan los precios.
-          setFinished({ lines: items.map(name => ({ name })), undo });
+          // Queda una compra pendiente: los precios se anotan cuando haya tiempo, con la factura.
+          const purchase = startPurchase(items);
+          Alert.alert(
+            '¡Mercado listo! 🛒',
+            `La despensa quedó al día con ${items.length} ${items.length === 1 ? 'producto' : 'productos'}. Cuando tengas la factura, anota los precios desde la tarjeta "Compra sin precios" aquí en el Mercado.`,
+            [
+              {
+                text: 'Deshacer',
+                style: 'destructive',
+                onPress: () => {
+                  undo();
+                  if (purchase) discardPurchase(purchase.id);
+                },
+              },
+              { text: 'Anotar ahora', onPress: () => purchase && setAnnotating(purchase.id) },
+              { text: 'Después', style: 'cancel' },
+            ],
+          );
         },
       },
     ]);
@@ -138,7 +168,10 @@ export default function MarketScreen() {
         title="Mercado"
         subtitle={listed.length ? `${listed.length} por comprar · ${inCart} en el carrito` : 'Nada en la lista'}
         right={
-          listed.length > 0 ? <IconButton icon="share" accessibilityLabel="Compartir la lista del mercado" onPress={shareList} /> : null
+          <View style={styles.headerActions}>
+            <IconButton icon="receipt" accessibilityLabel="Anotar una factura" onPress={() => setAnnotating('new')} />
+            {listed.length > 0 ? <IconButton icon="share" accessibilityLabel="Compartir la lista del mercado" onPress={shareList} /> : null}
+          </View>
         }>
         {listed.length > 0 ? <ProgressBar value={inCart / listed.length} /> : null}
         {estimate.priced > 0 ? (
@@ -157,6 +190,31 @@ export default function MarketScreen() {
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} tintColor={colors.primary} />}
         ItemSeparatorComponent={Separator}
+        ListHeaderComponent={
+          pending.length > 0 ? (
+            <View style={styles.pending}>
+              {pending.map(({ purchase, items }) => (
+                <Card
+                  key={purchase.id}
+                  style={styles.pendingCard}
+                  onPress={() => setAnnotating(purchase.id)}
+                  accessibilityLabel={`Compra del ${formatShortDate(purchase.purchasedOn, todayISO())} sin precios. Toca para anotarlos`}>
+                  <AppText style={styles.pendingEmoji}>🧾</AppText>
+                  <View style={styles.flex}>
+                    <AppText variant="bodyStrong">
+                      Compra del {formatShortDate(purchase.purchasedOn, todayISO())} sin precios
+                    </AppText>
+                    <AppText variant="caption" tone="muted">
+                      {items.length} {items.length === 1 ? 'producto' : 'productos'}
+                      {purchase.store ? ` · ${purchase.store}` : ''} · Toca para anotar la factura
+                    </AppText>
+                  </View>
+                  <Icon name="chevronRight" size={22} color={colors.textSubtle} />
+                </Card>
+              ))}
+            </View>
+          ) : null
+        }
         renderSectionHeader={({ section }) => (
           <SectionTitle
             title={section.title}
@@ -200,21 +258,9 @@ export default function MarketScreen() {
 
       <ProductEditSheet product={editing} onClose={() => setEditing(null)} />
       <PurchaseSheet
-        visible={finished !== null}
-        title="¡Mercado listo! ¿Cuánto costó?"
-        lines={finished?.lines ?? []}
-        onClose={() => setFinished(null)}
-        secondaryAction={
-          finished
-            ? {
-                label: 'Deshacer mercado',
-                onPress: () => {
-                  finished.undo();
-                  setFinished(null);
-                },
-              }
-            : undefined
-        }
+        visible={annotating !== null}
+        pending={annotating && annotating !== 'new' ? (pending.find(entry => entry.purchase.id === annotating) ?? null) : null}
+        onClose={() => setAnnotating(null)}
       />
     </Screen>
   );
@@ -228,4 +274,9 @@ const useStyles = makeStyles(theme => ({
   list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl },
   offList: { gap: spacing.sm, marginTop: spacing.lg },
   finishBar: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, backgroundColor: theme.colors.surface },
+  headerActions: { flexDirection: 'row', gap: spacing.xs },
+  pending: { gap: spacing.sm, marginBottom: spacing.sm },
+  pendingCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  pendingEmoji: { fontSize: 28, lineHeight: 34 },
+  flex: { flex: 1 },
 }));

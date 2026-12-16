@@ -31,8 +31,28 @@ export interface PurchaseItem extends SyncedItem {
   pack: number | null;
   /** Cuántos se llevaron de esa presentación. El precio es el total de la línea. */
   units: number;
-  price: number;
+  /** `null` mientras la compra está pendiente (la factura se anota después). */
+  price: number | null;
 }
+
+/** Una compra terminada en el súper cuyos precios aún no se anotan. */
+export const isPendingPurchase = (purchase: Pick<Purchase, 'total'>) => purchase.total === null;
+
+export interface PendingPurchase {
+  purchase: Purchase;
+  items: PurchaseItem[];
+}
+
+/** Compras pendientes con sus productos, la más reciente primero. */
+export function pendingPurchases(purchases: Purchase[], items: PurchaseItem[]): PendingPurchase[] {
+  return purchases
+    .filter(isPendingPurchase)
+    .sort((a, b) => b.purchasedOn.localeCompare(a.purchasedOn))
+    .map(purchase => ({ purchase, items: items.filter(item => item.purchaseId === purchase.id) }));
+}
+
+type Priced = PurchaseItem & { price: number };
+const hasPrice = (item: PurchaseItem): item is Priced => item.price !== null && item.price > 0;
 
 export interface Presentation {
   quantity: number | null;
@@ -97,10 +117,10 @@ export function parseMoney(text: string): number | null {
 }
 
 /** Precio de una sola unidad de la presentación (si se llevaron 2, la mitad de la línea). */
-export const pricePerPresentation = (item: Pick<PurchaseItem, 'price' | 'units'>) => item.price / (item.units > 0 ? item.units : 1);
+export const pricePerPresentation = (item: { price: number; units: number }) => item.price / (item.units > 0 ? item.units : 1);
 
 /** Precio por kg, L o und. `null` si no se sabe la cantidad. */
-export function unitPrice(item: Pick<PurchaseItem, 'price' | 'units' | 'quantity' | 'unit'>): number | null {
+export function unitPrice(item: { price: number; units: number } & Pick<PurchaseItem, 'quantity' | 'unit'>): number | null {
   if (!item.quantity || !item.unit) return null;
   const perPresentation = pricePerPresentation(item);
   return item.unit === 'und' ? perPresentation / item.quantity : (perPresentation / item.quantity) * 1000;
@@ -155,14 +175,15 @@ export interface PriceStats {
   estimate: number;
 }
 
-const presentationKey = (item: PurchaseItem) =>
+const presentationKey = (item: Pick<PurchaseItem, 'quantity' | 'unit' | 'pack' | 'label' | 'itemName'>) =>
   item.quantity && item.unit ? `${item.quantity}|${item.unit}|${item.pack ?? ''}` : `label|${matchKey(item.label || item.itemName)}`;
 
-/** Estadísticas de un producto a partir de todos sus precios. */
+/** Estadísticas de un producto a partir de todos sus precios (los que aún no tienen precio no cuentan). */
 export function priceStats(items: PurchaseItem[], purchases: Map<string, Purchase>): PriceStats | null {
   const dated = items
+    .filter(hasPrice)
     .map(item => ({ item, purchase: purchases.get(item.purchaseId) }))
-    .filter((entry): entry is { item: PurchaseItem; purchase: Purchase } => entry.purchase !== undefined)
+    .filter((entry): entry is { item: Priced; purchase: Purchase } => entry.purchase !== undefined)
     .sort((a, b) => a.purchase.purchasedOn.localeCompare(b.purchase.purchasedOn));
   if (dated.length === 0) return null;
 

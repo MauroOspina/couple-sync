@@ -107,6 +107,7 @@ create table if not exists public.categories (
 create index if not exists categories_household_idx on public.categories (household_id);
 
 -- Compras: cada ida a una tienda (anotada en la app, leída de una factura o importada).
+-- total null = pendiente: se terminó el mercado y los precios se anotan después.
 create table if not exists public.purchases (
   id uuid primary key default gen_random_uuid(),
   household_id uuid not null references public.households(id) on delete cascade,
@@ -133,9 +134,11 @@ create table if not exists public.purchase_items (
   unit text check (unit in ('g', 'ml', 'und')),
   pack smallint check (pack is null or pack between 1 and 1000),
   units numeric(8, 3) not null default 1 check (units > 0),
-  price numeric(12, 2) not null check (price >= 0),
+  -- null = aún sin precio (compra terminada en el súper; la factura se anota después).
+  price numeric(12, 2) check (price is null or price >= 0),
   updated_at timestamptz not null default now()
 );
+alter table public.purchase_items alter column price drop not null;
 create index if not exists purchase_items_household_idx on public.purchase_items (household_id);
 create index if not exists purchase_items_purchase_idx on public.purchase_items (purchase_id);
 

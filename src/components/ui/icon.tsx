@@ -38,6 +38,7 @@ const ICONS = {
   pantry: { ios: 'refrigerator', android: 'kitchen' },
   person: { ios: 'person', android: 'person' },
   privacy: { ios: 'hand.raised', android: 'privacy_tip' },
+  receipt: { ios: 'doc.text', android: 'receipt_long' },
   recipes: { ios: 'book', android: 'menu_book' },
   remove: { ios: 'minus', android: 'remove' },
   repeat: { ios: 'repeat', android: 'repeat' },

@@ -2,8 +2,10 @@ import { createContext, useContext, useMemo, type PropsWithChildren } from 'reac
 
 import { todayISO } from '@/domain/dates';
 import {
+  pendingPurchases,
   priceStatsByItem,
   recentStores,
+  type PendingPurchase,
   type PriceStats,
   type Purchase,
   type PurchaseItem,
@@ -15,10 +17,15 @@ import { createId } from '@/lib/id';
 import { useSession } from '@/providers/session-provider';
 import { purchaseItemsAdapter, purchasesAdapter } from '@/services/purchases';
 
-/** Un precio para guardar: producto, presentación y lo pagado. */
-export type PurchaseItemDraft = Omit<PurchaseItem, 'id' | 'purchaseId' | 'updatedAt'>;
+/** Una línea de la compra: producto, presentación y lo pagado (sin precio no se guarda). */
+export type PurchaseItemDraft = Omit<PurchaseItem, 'id' | 'purchaseId' | 'updatedAt'> & {
+  /** Línea que ya existía (al completar una compra pendiente). */
+  id?: string;
+};
 
 export interface PurchaseDraft {
+  /** Compra pendiente que se completa; sin él se crea una nueva. */
+  id?: string;
   store: string;
   purchasedOn?: string;
   source?: PurchaseSource;
@@ -33,8 +40,14 @@ interface PricesContextValue {
   stats: Map<string, PriceStats>;
   /** Tiendas usadas, la más reciente primero. */
   stores: string[];
-  /** Guarda una compra con sus precios. El total es la suma de los precios. */
+  /** Compras terminadas en el súper que esperan sus precios. */
+  pending: PendingPurchase[];
+  /** Al terminar el mercado: guarda qué se compró hoy, sin precios. */
+  startPurchase: (names: string[]) => Purchase | null;
+  /** Guarda (o completa) una compra. Las líneas sin precio se quitan y el total es la suma. */
   savePurchase: (draft: PurchaseDraft) => Purchase | null;
+  /** Borra una compra y sus productos. */
+  discardPurchase: (id: string) => void;
 }
 
 const PricesContext = createContext<PricesContextValue | null>(null);
@@ -42,37 +55,76 @@ const PricesContext = createContext<PricesContextValue | null>(null);
 export function PricesProvider({ children }: PropsWithChildren) {
   const { household } = useSession();
   const householdId = household?.id ?? null;
-  const { items: purchases, ready: purchasesReady, save: savePurchaseRow } = useSyncedCollection(purchasesAdapter, householdId);
-  const { items, ready: itemsReady, save: saveItems } = useSyncedCollection(purchaseItemsAdapter, householdId);
+  const {
+    items: purchases,
+    ready: purchasesReady,
+    save: savePurchaseRow,
+    remove: removePurchaseRow,
+  } = useSyncedCollection(purchasesAdapter, householdId);
+  const { items, ready: itemsReady, save: saveItems, remove: removeItem } = useSyncedCollection(purchaseItemsAdapter, householdId);
 
   const stats = useMemo(() => priceStatsByItem(items, purchases), [items, purchases]);
   const stores = useMemo(() => recentStores(purchases), [purchases]);
+  const pending = useMemo(() => pendingPurchases(purchases, items), [purchases, items]);
 
-  const value = useMemo<PricesContextValue>(
-    () => ({
+  const value = useMemo<PricesContextValue>(() => {
+    const itemsOf = (purchaseId: string) => items.filter(item => item.purchaseId === purchaseId);
+
+    return {
       ready: purchasesReady && itemsReady,
       purchases,
       stats,
       statsFor: name => stats.get(matchKey(name)),
       stores,
-      savePurchase: draft => {
-        const lines = draft.items.filter(item => item.itemName.trim() && item.price > 0);
-        if (lines.length === 0) return null;
-        const purchase: Purchase = {
-          id: createId(),
-          store: draft.store.trim(),
-          purchasedOn: draft.purchasedOn ?? todayISO(),
-          total: lines.reduce((sum, item) => sum + item.price, 0),
-          source: draft.source ?? 'manual',
-        };
-        // Primero la compra: sus precios dependen de ella en la base de datos.
+      pending,
+      startPurchase: names => {
+        const clean = names.map(name => name.trim()).filter(Boolean);
+        if (clean.length === 0) return null;
+        const purchase: Purchase = { id: createId(), store: '', purchasedOn: todayISO(), total: null, source: 'manual' };
         savePurchaseRow(purchase);
-        saveItems(lines.map(item => ({ ...item, id: createId(), purchaseId: purchase.id, itemName: item.itemName.trim() })));
+        saveItems(
+          clean.map(name => {
+            // La presentación de la última vez, para que al anotar la factura solo falte el precio.
+            const last = stats.get(matchKey(name))?.last;
+            return {
+              id: createId(),
+              purchaseId: purchase.id,
+              itemName: name,
+              label: name,
+              quantity: last?.quantity ?? null,
+              unit: last?.unit ?? null,
+              pack: last?.pack ?? null,
+              units: 1,
+              price: null,
+            };
+          }),
+        );
         return purchase;
       },
-    }),
-    [purchasesReady, itemsReady, purchases, stats, stores, savePurchaseRow, saveItems],
-  );
+      savePurchase: draft => {
+        const lines = draft.items.filter(item => item.itemName.trim() && item.price !== null && item.price > 0);
+        const existing = draft.id ? purchases.find(purchase => purchase.id === draft.id) : undefined;
+        if (lines.length === 0) return null;
+        const purchase: Purchase = {
+          id: existing?.id ?? createId(),
+          store: draft.store.trim(),
+          purchasedOn: draft.purchasedOn ?? existing?.purchasedOn ?? todayISO(),
+          total: lines.reduce((sum, item) => sum + (item.price ?? 0), 0),
+          source: draft.source ?? existing?.source ?? 'manual',
+        };
+        savePurchaseRow(purchase);
+        saveItems(lines.map(item => ({ ...item, id: item.id ?? createId(), purchaseId: purchase.id, itemName: item.itemName.trim() })));
+        // Lo que se quitó o quedó sin precio sale de la compra.
+        const kept = new Set(lines.map(item => item.id).filter(Boolean));
+        if (existing) itemsOf(existing.id).filter(item => !kept.has(item.id)).forEach(item => removeItem(item.id));
+        return purchase;
+      },
+      discardPurchase: id => {
+        itemsOf(id).forEach(item => removeItem(item.id));
+        removePurchaseRow(id);
+      },
+    };
+  }, [purchasesReady, itemsReady, purchases, items, stats, stores, pending, savePurchaseRow, saveItems, removePurchaseRow, removeItem]);
 
   return <PricesContext.Provider value={value}>{children}</PricesContext.Provider>;
 }

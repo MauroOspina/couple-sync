@@ -2,6 +2,7 @@ import { formatShortDate } from '@/domain/dates';
 import {
   estimateList,
   parseMoney,
+  pendingPurchases,
   formatMoney,
   formatPresentation,
   median,
@@ -14,9 +15,9 @@ import {
   type PurchaseItem,
 } from '@/domain/prices';
 
-const purchase = (id: string, date: string, store = 'D1'): Purchase => ({ id, store, purchasedOn: date, total: null, source: 'import' });
+const purchase = (id: string, date: string, store = 'D1'): Purchase => ({ id, store, purchasedOn: date, total: 1000, source: 'import' });
 let n = 0;
-const item = (purchaseId: string, itemName: string, price: number, extra: Partial<PurchaseItem> = {}): PurchaseItem => ({
+const item = (purchaseId: string, itemName: string, price: number | null, extra: Partial<PurchaseItem> = {}): PurchaseItem => ({
   id: `i${(n += 1)}`,
   purchaseId,
   itemName,
@@ -96,6 +97,18 @@ describe('prices', () => {
     expect(stats?.base).toBeNull();
     expect(stats?.perUnit).toBeNull();
     expect(stats?.estimate).toBe(10000);
+  });
+
+  it('las compras pendientes no cuentan en las estadísticas hasta tener precio', () => {
+    const purchases = [purchase('p1', '2026-01-01'), { ...purchase('p2', '2026-12-16'), total: null }];
+    const items = [item('p1', 'Huevos', 15000), item('p2', 'Huevos', null), item('p2', 'Leche entera', null)];
+    const stats = priceStatsByItem(items, purchases);
+    expect(stats.get('huevo')?.count).toBe(1);
+    expect(stats.has('leche entera')).toBe(false);
+    const pending = pendingPurchases(purchases, items);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].purchase.id).toBe('p2');
+    expect(pending[0].items.map(entry => entry.itemName)).toEqual(['Huevos', 'Leche entera']);
   });
 
   it('estima la lista y lista las tiendas recientes', () => {

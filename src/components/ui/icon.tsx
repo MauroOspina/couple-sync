@@ -49,6 +49,7 @@ const ICONS = {
   sync: { ios: 'arrow.triangle.2.circlepath', android: 'sync' },
   tasks: { ios: 'checklist', android: 'task_alt' },
   timer: { ios: 'timer', android: 'timer' },
+  undo: { ios: 'arrow.uturn.backward', android: 'undo' },
   userRemove: { ios: 'person.crop.circle.badge.xmark', android: 'person_remove' },
 } satisfies Record<string, SymbolNames>;
 

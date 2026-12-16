@@ -46,6 +46,8 @@ interface LineState {
   raw?: string;
   /** Leída de la factura sin reconocer el producto: la persona escribe cuál es. */
   review?: boolean;
+  /** Quitada con la ✕: queda en su lugar con "Deshacer" y no cuenta para el total ni se guarda. */
+  removed?: boolean;
 }
 
 let lineCounter = 0;
@@ -102,7 +104,7 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
       return;
     }
     const assignments = assignReceipt(
-      lines.map(line => ({ name: line.name, hasPrice: parseMoney(line.price) !== null })),
+      lines.map(line => ({ name: line.name, hasPrice: line.removed === true || parseMoney(line.price) !== null })),
       receipt.lines,
       matchReceipt,
     );
@@ -158,8 +160,9 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
     setGeminiOpen(false);
   };
 
-  const total = lines.reduce((sum, line) => sum + (parseMoney(line.price) ?? 0), 0);
-  const filled = lines.filter(line => parseMoney(line.price) !== null).length;
+  const active = lines.filter(line => !line.removed);
+  const total = active.reduce((sum, line) => sum + (parseMoney(line.price) ?? 0), 0);
+  const filled = active.filter(line => parseMoney(line.price) !== null).length;
 
   const save = () => {
     if (filled === 0) {
@@ -167,7 +170,7 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
       return;
     }
     const commit = () => {
-      const items: PurchaseItemDraft[] = lines.map(line => {
+      const items: PurchaseItemDraft[] = active.map(line => {
         const { quantity, unit, pack } = parsePresentation(line.presentation);
         return {
           id: line.id,
@@ -184,7 +187,7 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
       savePurchase({ id: pending?.purchase.id, store, purchasedOn: date, source: fromReceipt ? 'receipt' : undefined, items });
       onClose();
     };
-    const empty = lines.length - filled;
+    const empty = active.length - filled;
     if (empty > 0) {
       Alert.alert(
         `${empty} sin precio`,
@@ -289,6 +292,16 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
       </View>
 
       {lines.map(line => {
+        if (line.removed) {
+          return (
+            <View key={line.key} style={styles.removed}>
+              <AppText variant="caption" tone="muted" style={styles.flex} numberOfLines={1}>
+                Quitaste {line.name}
+              </AppText>
+              <Button label="Deshacer" icon="undo" variant="ghost" compact onPress={() => update(line.key, { removed: false })} />
+            </View>
+          );
+        }
         const stats = statsFor(line.name);
         return (
           <View key={line.key} style={[styles.line, line.review && styles.lineReview]}>
@@ -310,7 +323,10 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
                 variant="plain"
                 size={32}
                 accessibilityLabel={`Quitar ${line.name} de la compra`}
-                onPress={() => setLines(current => current.filter(item => item.key !== line.key))}
+                onPress={() => {
+                  update(line.key, { removed: true });
+                  if (editing === line.key) setEditing(null);
+                }}
               />
             </View>
             {line.raw ? (
@@ -409,6 +425,14 @@ const useStyles = makeStyles(theme => ({
   lineTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   nameButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44 },
   pressed: { opacity: 0.6 },
+  removed: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingLeft: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: theme.colors.surfaceAlt,
+  },
   inputs: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   price: { width: 120 },
   flex: { flex: 1 },

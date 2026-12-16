@@ -6,7 +6,7 @@ import { AppText, Banner, Button, Chip, IconButton, Sheet, TextField } from '@/c
 import { radius, spacing } from '@/constants/theme';
 import { addDays, formatDayLabel, formatShortDate, todayISO } from '@/domain/dates';
 import { formatMoney, formatPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
-import { assignReceipt, parsePastedReceipt, receiptPrompt, type Receipt } from '@/domain/receipt';
+import { assignReceipt, parsePastedReceipt, receiptLabel, receiptPrompt, type Receipt } from '@/domain/receipt';
 import { capitalize } from '@/domain/text';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
 import { usePrices, type PurchaseItemDraft } from '@/providers/prices-provider';
@@ -53,7 +53,7 @@ const newKey = () => `l${(lineCounter += 1)}`;
 function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; onClose: () => void }) {
   const styles = useStyles();
   const { colors } = useAppTheme();
-  const { stores, statsFor, savePurchase, discardPurchase, matchReceipt } = usePrices();
+  const { stores, statsFor, savePurchase, discardPurchase, matchReceipt, suggestReceipt } = usePrices();
   const today = todayISO();
   const [store, setStore] = useState(pending?.purchase.store || stores[0] || '');
   const [date, setDate] = useState(pending?.purchase.purchasedOn ?? today);
@@ -314,9 +314,16 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
               />
             </View>
             <AppText variant="caption" tone="subtle" numberOfLines={1}>
-              {line.raw ? `Factura: ${line.raw}${line.units > 1 ? ` · ${line.units} und` : ''} · ` : ''}
-              {line.review ? 'No lo reconocí' : stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún'}
+              {line.raw ? `Factura: ${receiptLabel(line.raw)}${line.units > 1 ? ` · ${line.units} und` : ''} · ` : ''}
+              {line.review ? 'No lo reconocí: ¿cuál es?' : stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún'}
             </AppText>
+            {line.review && line.raw ? (
+              <View style={styles.chips}>
+                {suggestReceipt(line.raw).map(option => (
+                  <Chip key={option} label={option} onPress={() => update(line.key, { name: option, review: false })} />
+                ))}
+              </View>
+            ) : null}
             <View style={styles.inputs}>
               <View style={styles.flex}>
                 <TextField

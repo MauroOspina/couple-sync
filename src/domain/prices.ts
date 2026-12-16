@@ -107,12 +107,21 @@ export function formatMoney(value: number): string {
   return `$${Math.round(value).toLocaleString('es-CO')}`;
 }
 
-/** Lee un precio escrito a la colombiana: "4.600", "$ 12.500", "4600" → número. `null` si no hay. */
+/**
+ * Lee un precio: "4.600", "$ 12.500", "4600" y también "15,950" (las facturas del D1 separan miles
+ * con coma) → número. Solo un separador seguido de 1 o 2 cifras al final se toma como decimal.
+ * `null` si no hay.
+ */
 export function parseMoney(text: string): number | null {
   const clean = text.replace(/[^\d,.]/g, '');
   if (!clean) return null;
-  // El punto separa miles; la coma, decimales (que en pesos casi nunca se usan).
-  const value = Number(clean.replace(/\./g, '').replace(',', '.'));
+  let value: number;
+  if (/^\d{1,3}([.,]\d{3})+$/.test(clean)) value = Number(clean.replace(/[.,]/g, ''));
+  else {
+    const decimal = /[.,](\d{1,2})$/.exec(clean);
+    const whole = (decimal ? clean.slice(0, decimal.index) : clean).replace(/[.,]/g, '');
+    value = Number(decimal ? `${whole}.${decimal[1]}` : whole);
+  }
   return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
 }
 

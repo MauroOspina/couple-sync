@@ -81,29 +81,46 @@ export function rowsFromOcr(lines: OcrLine[]): string[] {
     .map(row => row.lines.sort((a, b) => a.frame.left - b.frame.left).map(line => line.text.trim()).join('  '));
 }
 
-/** Precio al final de la fila: "4.950", "$ 12.500", "15900 A" (la letra es el tipo de IVA). */
 /** Letras, incluidas tildes y ñ (sin `\p{L}`, por compatibilidad con el motor JS del teléfono). */
 const LETTER = 'a-zA-Z\u00C0-\u00FF';
 const THREE_LETTERS = new RegExp(`[${LETTER}]{3,}`);
 const NOT_TEXT = new RegExp(`[^${LETTER}0-9\\s.,/%-]`, 'g');
 
-const TRAILING_PRICE = /(-?\$?\s?\d{1,3}(?:[.,]\d{3})+(?:,\d{2})?|-?\$?\s?\d{3,7})\s*[A-Z*]?\s*$/i;
+/** Plata: "4.950", "15,950" (el D1 separa miles con coma), "$ 12.500", "15900". */
+const MONEY = String.raw`\$?\s?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\$?\s?\d{3,7}`;
+/** Precio al final de la fila; después puede venir el tipo de IVA: una letra o un número ("2,500 A", "7,900 6"). */
+const TRAILING_PRICE = new RegExp(`(-?(?:${MONEY}))(?:\\s+[A-Z0-9*])?\\s*$`, 'i');
+/**
+ * Fila de caja (D1, Ara y otros POS): "#  CANT UM  VALOR_U  CÓDIGO  DESCRIPCIÓN  VALOR  ID".
+ * Ej: "4  2 UN  1,250  7700304628155  AGUA CON GAS  2,500  A".
+ */
+const POS_ROW = new RegExp(
+  `^\\s*(?:\\d{1,3}\\s+)?(\\d+(?:[.,]\\d+)?)\\s*(UN|UND|UNID|KG|KL|LB|GR)\\s+(?:${MONEY})\\s+(\\d{6,14})\\s+(.+?)\\s+(${MONEY})(?:\\s+[A-Z0-9*])?\\s*$`,
+  'i',
+);
+/** Encabezado de la tabla de productos: lo de arriba (tienda, cliente, fecha) no son productos. */
+const HEADER = /descripci[oó]n|art[ií]culo|producto|detalle/i;
+const HEADER_COLUMN = /valor|precio|cant|vlr|total/i;
 const SKIP =
-  /\b(sub\s?total|total|iva|base|cambio|efectivo|tarjeta|debito|credito|nit|resoluci|factura|cufe|art[ií]culos|items|recibido|vuelto|redondeo|propina|impuesto|caja|cajero|fecha|hora|tel|direcci)\w*/i;
+  /\b(sub\s?total|total|iva|base|cambio|efectivo|tarj|debito|credito|nit|resoluci|factura|cufe|art[ií]culos|items|recibido|vuelto|redondeo|propina|impuesto|caja|cajero|fecha|hora|tel|direcci|pago|pagado|rrn|apro|recibo|excluido|exento|contado|generaci|cliente|consumidor|vigencia|prefijo|trx)\w*/i;
 const DISCOUNT = /\b(desc|descuento|ahorro|dcto|promo)\w*/i;
 const TOTAL = /^\s*total\b(?!\s*(art|items|iva))/i;
-const EAN = /^\s*\d{6,14}\s+/;
+const CODE = /\b\d{6,14}\b/;
 const QUANTITY_TIMES = /(\d+(?:[.,]\d+)?)\s*(un|und|kg|x)\b\s*(x\s*)?(\$?\s?\d{1,3}(?:[.,]\d{3})+|\d{3,7})?/i;
 
 function cleanDescription(text: string): string {
   const clean = text
-    .replace(EAN, '')
+    .replace(new RegExp(CODE.source, 'g'), ' ')
     .replace(QUANTITY_TIMES, ' ')
+    .replace(/^\s*\d{1,3}\s+/, '')
     .replace(NOT_TEXT, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return capitalize(clean.toLowerCase());
 }
+
+/** El texto de la factura sin el código de barras: "HELADO DE YOG". */
+export const receiptLabel = (raw: string) => raw.replace(new RegExp(CODE.source, 'g'), ' ').replace(/\s+/g, ' ').trim();
 
 function quantityInfo(text: string): { units: number; presentation: string } {
   const weight = /(\d+[.,]\d+)\s*kg/i.exec(text);
@@ -116,24 +133,44 @@ function quantityInfo(text: string): { units: number; presentation: string } {
   return { units: times ? Number(times[1]) : 1, presentation: '' };
 }
 
-/** Lee las filas de una factura: productos con precio y el total impreso. */
+/** Una fila de caja ("4  2 UN  1,250  7700…  AGUA CON GAS  2,500  A"), o `null` si no tiene esa forma. */
+function posLine(text: string): ReceiptLine | null {
+  const match = POS_ROW.exec(text);
+  if (!match) return null;
+  const [, rawQuantity, unit, code, rawDescription, rawPrice] = match;
+  const price = parseMoney(rawPrice);
+  const description = cleanDescription(rawDescription);
+  if (!price || !description) return null;
+  const quantity = Number(rawQuantity.replace(',', '.'));
+  const weighed = /^(kg|kl)$/i.test(unit);
+  return {
+    raw: `${code} ${rawDescription.trim()}`,
+    description,
+    price,
+    units: weighed || !Number.isFinite(quantity) || quantity < 1 ? 1 : Math.round(quantity),
+    presentation: weighed ? `${Math.round(quantity * 1000)} g` : '',
+  };
+}
+
+/**
+ * Lee las filas de una factura: productos con precio y el total impreso. Si encuentra el
+ * encabezado de la tabla, empieza ahí; termina en el TOTAL (lo de abajo es pago, IVA, resolución...).
+ */
 export function parseReceiptRows(rows: string[]): Receipt {
   const lines: ReceiptLine[] = [];
   let total: number | null = null;
   /** Descripción que quedó sin precio: el precio suele venir en la fila siguiente. */
   let waiting: string | null = null;
+  const header = rows.findIndex(row => HEADER.test(row) && HEADER_COLUMN.test(row));
 
-  for (const row of rows) {
+  for (const row of rows.slice(header + 1)) {
     const text = row.trim();
     if (!text) continue;
     const priceMatch = TRAILING_PRICE.exec(text);
-    const before = priceMatch ? text.slice(0, priceMatch.index) : text;
-    const hasWords = THREE_LETTERS.test(before.replace(QUANTITY_TIMES, ''));
 
     if (TOTAL.test(text)) {
       if (priceMatch) total = parseMoney(priceMatch[1]);
-      waiting = null;
-      continue;
+      break;
     }
     if (priceMatch && (DISCOUNT.test(text) || priceMatch[1].trim().startsWith('-'))) {
       const discount = parseMoney(priceMatch[1]);
@@ -141,10 +178,18 @@ export function parseReceiptRows(rows: string[]): Receipt {
       if (discount && last) last.price = Math.max(0, last.price - discount);
       continue;
     }
+    const pos = posLine(text);
+    if (pos) {
+      lines.push(pos);
+      waiting = null;
+      continue;
+    }
     if (SKIP.test(text)) {
       waiting = null;
       continue;
     }
+    const before = priceMatch ? text.slice(0, priceMatch.index) : text;
+    const hasWords = THREE_LETTERS.test(before.replace(QUANTITY_TIMES, ''));
     if (!priceMatch) {
       if (hasWords) waiting = text;
       continue;
@@ -155,7 +200,7 @@ export function parseReceiptRows(rows: string[]): Receipt {
     if (!source) continue;
     const info = quantityInfo(hasWords ? text : `${waiting} ${text}`);
     const description = cleanDescription(source);
-    if (description) lines.push({ raw: source.trim(), description, price, ...info });
+    if (description) lines.push({ raw: source.replace(/^\s*\d{1,3}\s+(?=\d)/, '').trim(), description, price, ...info });
     waiting = null;
   }
   return { lines, total, store: detectStore(rows) };
@@ -219,8 +264,14 @@ function tokens(text: string): string[] {
     .filter(word => word.length >= 2 && !STOP.has(word));
 }
 
-/** Clave para recordar una línea de factura: sin mayúsculas, tildes, números ni signos. */
-export const receiptKey = (raw: string) => tokens(raw).join(' ');
+/**
+ * Clave para recordar una línea de factura. Si trae código de barras, el código (es el mismo en
+ * cada compra); si no, el texto sin mayúsculas, tildes, números ni signos.
+ */
+export function receiptKey(raw: string): string {
+  const code = /\b\d{8,14}\b/.exec(raw);
+  return code ? `ean:${code[0]}` : tokens(raw).join(' ');
+}
 
 /** Parecido entre la línea de la factura y un producto, de 0 a 1. Acepta palabras cortadas ("MANTEQ"). */
 export function similarity(raw: string, candidate: string): number {
@@ -247,6 +298,20 @@ export function matchReceiptLine(raw: string, candidates: string[], learned: Map
     }
   }
   return best?.name ?? null;
+}
+
+/** Productos del hogar algo parecidos a la línea (para elegir con un toque), del más parecido al menos. */
+export function suggestReceiptMatches(raw: string, candidates: string[], limit = 3): string[] {
+  // La primera palabra de la factura suele ser el producto ("QUESILLO taja"): debe coincidir.
+  const [head] = tokens(raw);
+  const sameWord = (x: string, y: string) => x === y || (Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x)));
+  return candidates
+    .filter(name => head !== undefined && tokens(name).some(word => sameWord(word, head)))
+    .map(name => ({ name, score: similarity(raw, name) }))
+    .filter(entry => entry.score >= 0.34)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'es'))
+    .slice(0, limit)
+    .map(entry => entry.name);
 }
 
 export interface ReceiptAssignment {

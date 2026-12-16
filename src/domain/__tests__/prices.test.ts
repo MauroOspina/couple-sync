@@ -63,6 +63,11 @@ describe('prices', () => {
     expect(parseMoney('$ 12.500')).toBe(12500);
     expect(parseMoney('4600')).toBe(4600);
     expect(parseMoney('1.234.567')).toBe(1234567);
+    expect(parseMoney('15,950')).toBe(15950);
+    expect(parseMoney('108,510')).toBe(108510);
+    expect(parseMoney('1,250')).toBe(1250);
+    expect(parseMoney('12.500,50')).toBe(12501);
+    expect(parseMoney('4,5')).toBe(5);
     expect(parseMoney('')).toBeNull();
     expect(parseMoney('0')).toBeNull();
     expect(formatShortDate('2026-03-10', '2026-12-15')).toBe('10 mar');

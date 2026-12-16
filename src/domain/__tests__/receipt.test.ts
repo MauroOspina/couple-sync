@@ -4,7 +4,9 @@ import {
   parsePastedReceipt,
   parseReceiptRows,
   receiptKey,
+  receiptLabel,
   rowsFromOcr,
+  suggestReceiptMatches,
   similarity,
   type OcrLine,
 } from '@/domain/receipt';
@@ -77,7 +79,7 @@ describe('receipt', () => {
   });
 
   it('lo aprendido gana sobre el parecido', () => {
-    const learned = new Map([[receiptKey('7702001022411 ATUN VAN CAMPS 3X80G'), 'Atunes personal']]);
+    const learned = new Map([[receiptKey('ATUN VAN CAMPS 3X80G'), 'Atunes personal']]);
     expect(matchReceiptLine('ATUN VAN CAMPS 3X80G', ['Atún', 'Atunes personal'], learned)).toBe('Atunes personal');
     expect(similarity('', 'Atún')).toBe(0);
   });
@@ -109,5 +111,77 @@ describe('assignReceipt', () => {
       [null, null],
       ['Huevos', null],
     ]);
+  });
+});
+
+describe('factura del D1 (foto real)', () => {
+  // Filas como las arma rowsFromOcr a partir de la foto de una tirilla del D1 (9 dic 2026).
+  const rows = [
+    'D1 SAS NIT900276962-1 Gran contribuyente y Agente',
+    'retenedor de IVA Res.000200/24 TEL: 018000120201',
+    'CR 20 48 04 MANIZALES',
+    'CLIENTE: Consumidor Final C.C: 2222222222',
+    'Generacion: 2026/12/09 20:11:01',
+    '#I CAN UM VALOR U CODIGO DESCRIPCION VALOR ID',
+    '1 1 UN 15,950 7700304598816 HELADO DE YOG 15,950 A',
+    '2 1 UN 8,700 7700304263547 JAMON SERRANO 8,700 A',
+    '3 1 UN 9,700 7700304742639 JAMON DE CERD 9,700 A',
+    '4 2 UN 1,250 7700304628155 AGUA CON GAS 2,500 A',
+    '5 1 UN 7,900 7707110100370 CHAMPINON 250 7,900 6',
+    '6 1 UN 10,500 7700304199686 QUESILLO TAJA 10,500 5',
+    '13 1 UN 2,490 7700304789146 MERMELADA DE 2,490 A',
+    '15 1 UN 3,850 7700304890767 PAN TAJADO MA 3,850 6',
+    '21 1 UN 4,750 7700304961955 PROTECTORES F 4,750 5',
+    'TOTAL - FORMA DE PAGO: CONTADO 108,510',
+    'VALOR PAGADO TARJ CRE/DEB $ 108,510',
+    'TARJ:1976 Recibo:021619 RRN:037580',
+    'Apro:046469',
+    'CAMBIO 0',
+    '6 = EXCLUIDO 15,440 15,440 0',
+    'C = 5 5,450 5,190 260',
+    'A = 69,720 58,587 11,133',
+  ];
+  const receipt = parseReceiptRows(rows);
+
+  it('lee solo los productos, con precio, unidades y sin código', () => {
+    expect(receipt.store).toBe('D1');
+    expect(receipt.total).toBe(108510);
+    expect(receipt.lines.map(item => [item.description, item.price, item.units])).toEqual([
+      ['Helado de yog', 15950, 1],
+      ['Jamon serrano', 8700, 1],
+      ['Jamon de cerd', 9700, 1],
+      ['Agua con gas', 2500, 2],
+      ['Champinon 250', 7900, 1],
+      ['Quesillo taja', 10500, 1],
+      ['Mermelada de', 2490, 1],
+      ['Pan tajado ma', 3850, 1],
+      ['Protectores f', 4750, 1],
+    ]);
+    expect(receipt.lines[0].raw).toBe('7700304598816 HELADO DE YOG');
+    expect(receiptLabel(receipt.lines[0].raw)).toBe('HELADO DE YOG');
+  });
+
+  it('los empareja con la despensa y sugiere parecidos', () => {
+    const pantry = ['Helado de yogurt', 'Jamón Serrano', 'Jamón', 'Champiñones tajados', 'Mermelada', 'Pan tajado mantequilla', 'Pan tajado Bimbo', 'Protectores', 'Queso campesino', 'Soda'];
+    const names = receipt.lines.map(item => matchReceiptLine(item.raw, pantry, new Map()));
+    expect(names).toEqual([
+      'Helado de yogurt',
+      'Jamón Serrano',
+      'Jamón',
+      null,
+      'Champiñones tajados',
+      null,
+      'Mermelada',
+      'Pan tajado mantequilla',
+      'Protectores',
+    ]);
+    expect(suggestReceiptMatches('7700304199686 QUESILLO TAJA', pantry)).toEqual([]);
+    expect(suggestReceiptMatches('GALLETA TOSH', ['Galletas chip', 'Galletas mantequilla', 'Leche'])).toEqual(['Galletas chip', 'Galletas mantequilla']);
+  });
+
+  it('aprende por código de barras', () => {
+    expect(receiptKey('7700304628155 AGUA CON GAS')).toBe('ean:7700304628155');
+    const learned = new Map([['ean:7700304628155', 'Soda']]);
+    expect(matchReceiptLine('7700304628155 AGUA C/GAS', ['Helado de yogurt'], learned)).toBe('Soda');
   });
 });

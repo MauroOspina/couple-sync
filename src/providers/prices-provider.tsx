@@ -11,7 +11,7 @@ import {
   type PurchaseItem,
   type PurchaseSource,
 } from '@/domain/prices';
-import { matchReceiptLine, receiptKey } from '@/domain/receipt';
+import { matchReceiptLine, receiptKey, suggestReceiptMatches } from '@/domain/receipt';
 import { matchKey } from '@/domain/text';
 import { useSyncedCollection } from '@/hooks/use-synced-collection';
 import { createId } from '@/lib/id';
@@ -55,6 +55,8 @@ interface PricesContextValue {
    * lo aprendido de facturas anteriores o el nombre más parecido de la despensa y el historial.
    */
   matchReceipt: (raw: string) => string | null;
+  /** Productos parecidos a una línea de factura que no se reconoció, para elegir con un toque. */
+  suggestReceipt: (raw: string) => string[];
 }
 
 const PricesContext = createContext<PricesContextValue | null>(null);
@@ -151,6 +153,7 @@ export function PricesProvider({ children }: PropsWithChildren) {
         removePurchaseRow(id);
       },
       matchReceipt: raw => matchReceiptLine(raw, candidates, learned),
+      suggestReceipt: raw => suggestReceiptMatches(raw, candidates),
     };
   }, [
     purchasesReady,

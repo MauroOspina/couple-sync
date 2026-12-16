@@ -348,7 +348,10 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
                 suggestions={line.raw ? suggestReceipt(line.raw) : []}
                 search={searchProducts}
                 onPick={name => {
-                  update(line.key, { name, review: false });
+                  // Sin presentación, se trae la de la última compra de ese producto.
+                  const last = statsFor(name)?.last;
+                  const presentation = line.presentation.trim() || (last ? formatPresentation(last) : '');
+                  update(line.key, { name, review: false, presentation });
                   setEditing(null);
                 }}
                 onCancel={line.review ? undefined : () => setEditing(null)}

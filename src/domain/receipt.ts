@@ -114,20 +114,25 @@ const MONEY = String.raw`\$?\s?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\$?\s?\d{3,7}
 /** Precio al final de la fila; después puede venir el tipo de IVA: una letra o un número ("2,500 A", "7,900 6"). */
 const TRAILING_PRICE = new RegExp(`(-?(?:${MONEY}))(?:\\s+[A-Z0-9*])?\\s*$`, 'i');
 /**
+ * Valor unitario en una fila de caja: con separador de miles o hasta 5 cifras. Sin este límite, un
+ * código de barras partido por la lectura ("7702025 152001") se tomaba como precio ($7.702.025).
+ */
+const UNIT_PRICE = String.raw`\$?\s?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\$?\s?\d{3,5}`;
+/**
  * Producto en una fila de caja (D1, Ara y otros POS): "CANT UM  VALOR_U  CÓDIGO  DESCRIPCIÓN".
  * Ej: "4  2 UN  1,250  7700304628155  AGUA CON GAS  2,500  A". El precio se calcula como
  * cantidad × valor unitario, así no depende de la columna VALOR (que con la foto inclinada se corre).
  */
 const POS_ITEM = new RegExp(
-  `(?:^|\\s)(\\d+(?:[.,]\\d+)?)\\s*(UN|UND|UNID|KG|KL|LB)\\s+(${MONEY})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s+\\d{1,3}\\s+\\d+(?:[.,]\\d+)?\\s*(?:UN|UND|UNID|KG|KL|LB)\\b|\\s*$)`,
+  `(?:^|\\s)(\\d+(?:[.,]\\d+)?)\\s*(UN|UND|UNID|KG|KL|LB)\\s+(${UNIT_PRICE})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s+\\d{1,3}\\s+\\d+(?:[.,]\\d+)?\\s*(?:UN|UND|UNID|KG|KL|LB)\\b|\\s*$)`,
   'gi',
 );
 /**
  * Sin cantidad (la foto la perdió): "VALOR_U  CÓDIGO  DESCRIPCIÓN", se toma 1 unidad. El valor debe
- * tener miles o 4+ cifras para no confundirlo con el número de fila.
+ * tener miles o 4-5 cifras para no confundirlo con el número de fila ni con un código.
  */
 const POS_SIMPLE = new RegExp(
-  `(?:^|\\s)(\\$?\\s?\\d{1,3}(?:[.,]\\d{3})+|\\$?\\s?\\d{4,7})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s*$)`,
+  `(?:^|\\s)(\\$?\\s?\\d{1,3}(?:[.,]\\d{3})+|\\$?\\s?\\d{4,5})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s*$)`,
   'gi',
 );
 /**
@@ -141,6 +146,11 @@ const HEADER_WORDS =
   /(?:^|\s)(?:#\s*i?|item|it|cant|can|cantidad|um|u\.m\.?|valor\s+u(?:nit(?:ario)?)?\.?|valor|vlr|precio|plu|c[oó]d(?:igo)?|descripci[oó]n|art[ií]culo|producto|detalle|id)(?=\s|$)/gi;
 /** La lectura a veces mete un espacio en la plata: "15, 950" → "15,950". */
 const fixMoney = (text: string) => text.replace(/(\d)\s?([.,])\s(\d{3})(?!\d)/g, '$1$2$3').replace(/(\d)\s([.,])(\d{3})(?!\d)/g, '$1$2$3');
+/** Código de barras partido por la lectura: "7702025 152001" → "7702025152001" (EAN-13 colombiano o con 0). */
+const joinBarcode = (text: string) =>
+  text.replace(/(^|\s)((?:77|0)\d{2,10})\s(\d{1,11})(?=\s|$)/g, (whole, start: string, a: string, b: string) => ((a + b).length === 13 ? `${start}${a}${b}` : whole));
+/** Arreglos de la lectura del teléfono antes de leer la fila. */
+const fixOcr = (text: string) => joinBarcode(fixMoney(text));
 const SKIP =
   /\b(sub\s?total|total|iva|base|cambio|efectivo|tarj|debito|credito|nit|resoluci|factura|cufe|art[ií]culos|items|recibido|vuelto|redondeo|propina|impuesto|caja|cajero|fecha|hora|tel|direcci|pago|pagado|rrn|apro|recibo|excluido|exento|contado|generaci|cliente|consumidor|vigencia|prefijo|trx)\w*/i;
 const DISCOUNT = /\b(desc|descuento|ahorro|dcto|promo)\w*/i;
@@ -215,7 +225,7 @@ export function parseReceiptRows(rows: string[]): Receipt {
   for (const [index, row] of rows.entries()) {
     if (index < header) continue;
     // El encabezado puede traer pegado el primer producto: se le quitan las palabras de columnas.
-    const text = fixMoney(index === header ? row.replace(HEADER_WORDS, ' ').replace(HEADER_WORDS, ' ') : row)
+    const text = fixOcr(index === header ? row.replace(HEADER_WORDS, ' ').replace(HEADER_WORDS, ' ') : row)
       .replace(/\s+/g, ' ')
       .trim();
     if (!text) continue;
@@ -241,6 +251,8 @@ export function parseReceiptRows(rows: string[]): Receipt {
       waiting = null;
       continue;
     }
+    // Seis o más cifras sin separador es un código (o un pedazo), no un precio.
+    if (priceMatch && /^\d{6,}$/.test(priceMatch[1].trim())) continue;
     const before = priceMatch ? text.slice(0, priceMatch.index) : text;
     const hasWords = THREE_LETTERS.test(before.replace(QUANTITY_TIMES, ''));
     if (!priceMatch) {

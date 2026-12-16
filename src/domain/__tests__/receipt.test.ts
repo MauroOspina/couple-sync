@@ -268,3 +268,19 @@ describe('buscar productos por nombre', () => {
     expect(searchProducts('que', ['Pan de queso', 'Queso campesino', 'Quesillo'])).toEqual(['Queso campesino', 'Quesillo', 'Pan de queso']);
   });
 });
+
+describe('código de barras que parece precio', () => {
+  it('un código partido no se toma como valor unitario', () => {
+    const receipt = parseReceiptRows(['14 1 UN 7702025 152001 GALLETA TOSH 7,990 A']);
+    expect(receipt.lines.map(item => [item.description, item.price])).toEqual([['Galleta tosh', 7990]]);
+    expect(receiptKey(receipt.lines[0].raw)).toBe('ean:7702025152001');
+  });
+  it('sin valor unitario, usa el valor de la fila', () => {
+    const receipt = parseReceiptRows(['14 1 UN 7702025152001 GALLETA TOSH 7,990 A']);
+    expect(receipt.lines.map(item => [item.description, item.price])).toEqual([['Galleta tosh', 7990]]);
+  });
+  it('un pedazo de código al final de la fila no es precio', () => {
+    const receipt = parseReceiptRows(['GALLETA TOSH 7702025']);
+    expect(receipt.lines).toEqual([]);
+  });
+});

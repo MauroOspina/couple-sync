@@ -122,9 +122,25 @@ const POS_ITEM = new RegExp(
   `(?:^|\\s)(\\d+(?:[.,]\\d+)?)\\s*(UN|UND|UNID|KG|KL|LB)\\s+(${MONEY})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s+\\d{1,3}\\s+\\d+(?:[.,]\\d+)?\\s*(?:UN|UND|UNID|KG|KL|LB)\\b|\\s*$)`,
   'gi',
 );
-/** Encabezado de la tabla de productos: lo de arriba (tienda, cliente, fecha) no son productos. */
-const HEADER = /descripci[oó]n|art[ií]culo|producto|detalle/i;
-const HEADER_COLUMN = /valor|precio|cant|vlr|total/i;
+/**
+ * Sin cantidad (la foto la perdió): "VALOR_U  CÓDIGO  DESCRIPCIÓN", se toma 1 unidad. El valor debe
+ * tener miles o 4+ cifras para no confundirlo con el número de fila.
+ */
+const POS_SIMPLE = new RegExp(
+  `(?:^|\\s)(\\$?\\s?\\d{1,3}(?:[.,]\\d{3})+|\\$?\\s?\\d{4,7})\\s+(\\d{6,14})\\s+([${LETTER}][${LETTER}0-9 ./%-]*?)(?=\\s+(?:${MONEY})(?:\\s|$)|\\s*$)`,
+  'gi',
+);
+/**
+ * Columnas del encabezado de la tabla ("#I CAN UM VALOR U CODIGO DESCRIPCION VALOR ID"). Con dos o
+ * más tipos distintos la fila es el encabezado: lo de arriba (tienda, cliente, fecha) no son productos.
+ */
+const HEADER_KINDS = [/\b(descripci[oó]n|art[ií]culo|producto|detalle)\b/i, /\b(valor|precio|vlr)\b/i, /\b(cant|can|cantidad)\b/i, /\bc[oó]d(igo)?\b/i, /\bum\b/i];
+const isHeader = (row: string) => HEADER_KINDS.filter(kind => kind.test(row)).length >= 2;
+/** Palabras del encabezado: si la foto juntó el encabezado con el primer producto, se quitan. */
+const HEADER_WORDS =
+  /(?:^|\s)(?:#\s*i?|item|it|cant|can|cantidad|um|u\.m\.?|valor\s+u(?:nit(?:ario)?)?\.?|valor|vlr|precio|plu|c[oó]d(?:igo)?|descripci[oó]n|art[ií]culo|producto|detalle|id)(?=\s|$)/gi;
+/** La lectura a veces mete un espacio en la plata: "15, 950" → "15,950". */
+const fixMoney = (text: string) => text.replace(/(\d)\s?([.,])\s(\d{3})(?!\d)/g, '$1$2$3').replace(/(\d)\s([.,])(\d{3})(?!\d)/g, '$1$2$3');
 const SKIP =
   /\b(sub\s?total|total|iva|base|cambio|efectivo|tarj|debito|credito|nit|resoluci|factura|cufe|art[ií]culos|items|recibido|vuelto|redondeo|propina|impuesto|caja|cajero|fecha|hora|tel|direcci|pago|pagado|rrn|apro|recibo|excluido|exento|contado|generaci|cliente|consumidor|vigencia|prefijo|trx)\w*/i;
 const DISCOUNT = /\b(desc|descuento|ahorro|dcto|promo)\w*/i;
@@ -163,7 +179,12 @@ function quantityInfo(text: string): { units: number; presentation: string } {
 /** Productos de una fila de caja (puede haber más de uno si la foto juntó dos filas). */
 function posItems(text: string): ReceiptLine[] {
   const items: ReceiptLine[] = [];
-  for (const [, rawQuantity, unit, rawUnitPrice, code, rawDescription] of text.matchAll(POS_ITEM)) {
+  const matches = [...text.matchAll(POS_ITEM)];
+  const found =
+    matches.length > 0
+      ? matches.map(([, quantity, unit, unitPrice, code, description]) => [quantity, unit, unitPrice, code, description])
+      : [...text.matchAll(POS_SIMPLE)].map(([, unitPrice, code, description]) => ['1', 'UN', unitPrice, code, description]);
+  for (const [rawQuantity, unit, rawUnitPrice, code, rawDescription] of found) {
     const unitPrice = parseMoney(rawUnitPrice);
     const description = cleanDescription(rawDescription);
     const quantity = Number(rawQuantity.replace(',', '.'));
@@ -189,10 +210,14 @@ export function parseReceiptRows(rows: string[]): Receipt {
   let total: number | null = null;
   /** Descripción que quedó sin precio: el precio suele venir en la fila siguiente. */
   let waiting: string | null = null;
-  const header = rows.findIndex(row => HEADER.test(row) && HEADER_COLUMN.test(row));
+  const header = rows.findIndex(isHeader);
 
-  for (const row of rows.slice(header + 1)) {
-    const text = row.trim();
+  for (const [index, row] of rows.entries()) {
+    if (index < header) continue;
+    // El encabezado puede traer pegado el primer producto: se le quitan las palabras de columnas.
+    const text = fixMoney(index === header ? row.replace(HEADER_WORDS, ' ').replace(HEADER_WORDS, ' ') : row)
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!text) continue;
     const priceMatch = TRAILING_PRICE.exec(text);
 

@@ -228,3 +228,29 @@ describe('foto inclinada (columnas separadas)', () => {
     expect(two.lines.map(item => item.price)).toEqual([2750, 2700]);
   });
 });
+
+describe('encabezado pegado al primer producto', () => {
+  it('quita las columnas del encabezado, arregla "15, 950" y saca el precio del valor unitario', () => {
+    const receipt = parseReceiptRows([
+      'D1 SAS NIT900276962-1',
+      '#I CAN UM VALOR U CODIGO 15, 950 7700304598816 HELADO DE YOG 8,700 A',
+      '2 1 UN 8,700 7700304263547 JAMON SERRANO 8,700 A',
+      'TOTAL 24,650',
+    ]);
+    expect(receipt.lines.map(item => [item.description, item.price, item.units])).toEqual([
+      ['Helado de yog', 15950, 1],
+      ['Jamon serrano', 8700, 1],
+    ]);
+    expect(receiptLabel(receipt.lines[0].raw)).toBe('HELADO DE YOG');
+  });
+
+  it('también si las columnas quedaron intercaladas', () => {
+    const receipt = parseReceiptRows(['#I 1 CAN 1 UN UM VALOR U 15,950 CODIGO 7700304598816 DESCRIPCION HELADO DE YOG VALOR 15,950 ID A']);
+    expect(receipt.lines.map(item => [item.description, item.price])).toEqual([['Helado de yog', 15950]]);
+  });
+
+  it('el encabezado solo no es un producto', () => {
+    const receipt = parseReceiptRows(['#I CAN UM VALOR U CODIGO DESCRIPCION VALOR ID', '1 1 UN 15,950 7700304598816 HELADO DE YOG 15,950 A']);
+    expect(receipt.lines).toHaveLength(1);
+  });
+});

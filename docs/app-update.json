@@ -5,8 +5,8 @@
     "notes": "Recordatorios de tareas: elige una hora en Hogar y te avisamos lo que te toca cada día."
   },
   "preview": {
-    "version": "1.2.0",
-    "url": "https://expo.dev/artifacts/eas/RaNjenX0jpObRwfcGU8xWQL3HkeeV35Bmgzb-_Ifdsk.apk",
-    "notes": "Recordatorios de tareas: elige una hora en Hogar y te avisamos lo que te toca cada día."
+    "version": "1.3.0",
+    "url": "https://expo.dev/artifacts/eas/EvFcuQVJJ04LLTOUs2UTnyQeZApZU9UZeOAiB4K6ZSM.apk",
+    "notes": "Lee la factura con una foto (o pegando lo que te dé Gemini) y anota los precios de la compra."
   }
 }

@@ -1,0 +1,277 @@
+import { parseMoney } from '@/domain/prices';
+import { capitalize, matchKey, normalizeText } from '@/domain/text';
+
+/**
+ * Facturas de supermercado (Colombia). La foto la lee el teléfono (ML Kit) y devuelve líneas con
+ * su posición; aquí se arman las filas, se sacan producto y precio, y se emparejan con los productos
+ * del hogar. También se lee lo que se pega desde Gemini ("producto | presentación | precio").
+ */
+
+export interface OcrLine {
+  text: string;
+  frame: { left: number; top: number; right: number; bottom: number };
+}
+
+export interface ReceiptLine {
+  /** Texto tal como venía en la factura: con él se aprende a qué producto corresponde. */
+  raw: string;
+  /** Descripción limpia y legible: "Atun van camps 3x80g". */
+  description: string;
+  /** Total pagado por la línea. */
+  price: number;
+  units: number;
+  /** Presentación, si se supo ("725 g" de algo pesado, o la que escribió Gemini). */
+  presentation: string;
+}
+
+export interface Receipt {
+  lines: ReceiptLine[];
+  /** El TOTAL impreso en la factura, para comparar con la suma. */
+  total: number | null;
+  /** Cadena reconocida en el encabezado (D1, Éxito, Ara...), si se supo. */
+  store: string | null;
+}
+
+const STORES: [RegExp, string][] = [
+  [/\bd1\b|koba/i, 'D1'],
+  [/[eé]xito/i, 'Éxito'],
+  [/\bara\b|jer[oó]nimo martins/i, 'Ara'],
+  [/ol[ií]mpica/i, 'Olímpica'],
+  [/carulla/i, 'Carulla'],
+  [/\bjumbo\b|cencosud/i, 'Jumbo'],
+  [/\bmetro\b/i, 'Metro'],
+  [/makro/i, 'Makro'],
+  [/\beuro\b/i, 'Euro'],
+  [/colsubsidio/i, 'Colsubsidio'],
+  [/pricesmart/i, 'PriceSmart'],
+  [/surtimax|surtimayorista/i, 'Surtimax'],
+  [/\bisimo\b/i, 'Ísimo'],
+  [/alkosto|ktronix/i, 'Alkosto'],
+];
+
+/** Cadena del encabezado (primeras filas). */
+export function detectStore(rows: string[]): string | null {
+  const header = rows.slice(0, 8).join(' ');
+  return STORES.find(([pattern]) => pattern.test(header))?.[1] ?? null;
+}
+
+/**
+ * Junta en una fila las líneas que están a la misma altura (la descripción y el precio suelen
+ * venir en bloques distintos) y las ordena de izquierda a derecha.
+ */
+export function rowsFromOcr(lines: OcrLine[]): string[] {
+  const valid = lines.filter(line => line.text.trim() && line.frame.bottom > line.frame.top);
+  if (valid.length === 0) return [];
+  const heights = valid.map(line => line.frame.bottom - line.frame.top).sort((a, b) => a - b);
+  const tolerance = heights[Math.floor(heights.length / 2)] * 0.6;
+  const center = (line: OcrLine) => (line.frame.top + line.frame.bottom) / 2;
+
+  const rows: { center: number; lines: OcrLine[] }[] = [];
+  for (const line of [...valid].sort((a, b) => center(a) - center(b))) {
+    const row = rows.find(candidate => Math.abs(candidate.center - center(line)) <= tolerance);
+    if (row) {
+      row.lines.push(line);
+      row.center = row.lines.reduce((sum, item) => sum + center(item), 0) / row.lines.length;
+    } else {
+      rows.push({ center: center(line), lines: [line] });
+    }
+  }
+  return rows
+    .sort((a, b) => a.center - b.center)
+    .map(row => row.lines.sort((a, b) => a.frame.left - b.frame.left).map(line => line.text.trim()).join('  '));
+}
+
+/** Precio al final de la fila: "4.950", "$ 12.500", "15900 A" (la letra es el tipo de IVA). */
+/** Letras, incluidas tildes y ñ (sin `\p{L}`, por compatibilidad con el motor JS del teléfono). */
+const LETTER = 'a-zA-Z\u00C0-\u00FF';
+const THREE_LETTERS = new RegExp(`[${LETTER}]{3,}`);
+const NOT_TEXT = new RegExp(`[^${LETTER}0-9\\s.,/%-]`, 'g');
+
+const TRAILING_PRICE = /(-?\$?\s?\d{1,3}(?:[.,]\d{3})+(?:,\d{2})?|-?\$?\s?\d{3,7})\s*[A-Z*]?\s*$/i;
+const SKIP =
+  /\b(sub\s?total|total|iva|base|cambio|efectivo|tarjeta|debito|credito|nit|resoluci|factura|cufe|art[ií]culos|items|recibido|vuelto|redondeo|propina|impuesto|caja|cajero|fecha|hora|tel|direcci)\w*/i;
+const DISCOUNT = /\b(desc|descuento|ahorro|dcto|promo)\w*/i;
+const TOTAL = /^\s*total\b(?!\s*(art|items|iva))/i;
+const EAN = /^\s*\d{6,14}\s+/;
+const QUANTITY_TIMES = /(\d+(?:[.,]\d+)?)\s*(un|und|kg|x)\b\s*(x\s*)?(\$?\s?\d{1,3}(?:[.,]\d{3})+|\d{3,7})?/i;
+
+function cleanDescription(text: string): string {
+  const clean = text
+    .replace(EAN, '')
+    .replace(QUANTITY_TIMES, ' ')
+    .replace(NOT_TEXT, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return capitalize(clean.toLowerCase());
+}
+
+function quantityInfo(text: string): { units: number; presentation: string } {
+  const weight = /(\d+[.,]\d+)\s*kg/i.exec(text);
+  if (weight) {
+    const grams = Math.round(Number(weight[1].replace(',', '.')) * 1000);
+    return { units: 1, presentation: `${grams} g` };
+  }
+  // "2 UN X 3.450": después de la x viene un precio (miles o 3+ cifras), no "3X80G".
+  const times = /(?:^|\s)(\d{1,2})\s*(?:un|und)?\s*x\s*\$?\s?(?:\d{1,3}[.,]\d{3}|\d{3,})(?![a-zA-Z\u00C0-\u00FF\d])/i.exec(text);
+  return { units: times ? Number(times[1]) : 1, presentation: '' };
+}
+
+/** Lee las filas de una factura: productos con precio y el total impreso. */
+export function parseReceiptRows(rows: string[]): Receipt {
+  const lines: ReceiptLine[] = [];
+  let total: number | null = null;
+  /** Descripción que quedó sin precio: el precio suele venir en la fila siguiente. */
+  let waiting: string | null = null;
+
+  for (const row of rows) {
+    const text = row.trim();
+    if (!text) continue;
+    const priceMatch = TRAILING_PRICE.exec(text);
+    const before = priceMatch ? text.slice(0, priceMatch.index) : text;
+    const hasWords = THREE_LETTERS.test(before.replace(QUANTITY_TIMES, ''));
+
+    if (TOTAL.test(text)) {
+      if (priceMatch) total = parseMoney(priceMatch[1]);
+      waiting = null;
+      continue;
+    }
+    if (priceMatch && (DISCOUNT.test(text) || priceMatch[1].trim().startsWith('-'))) {
+      const discount = parseMoney(priceMatch[1]);
+      const last = lines[lines.length - 1];
+      if (discount && last) last.price = Math.max(0, last.price - discount);
+      continue;
+    }
+    if (SKIP.test(text)) {
+      waiting = null;
+      continue;
+    }
+    if (!priceMatch) {
+      if (hasWords) waiting = text;
+      continue;
+    }
+    const price = parseMoney(priceMatch[1]);
+    if (!price) continue;
+    const source = hasWords ? before : waiting;
+    if (!source) continue;
+    const info = quantityInfo(hasWords ? text : `${waiting} ${text}`);
+    const description = cleanDescription(source);
+    if (description) lines.push({ raw: source.trim(), description, price, ...info });
+    waiting = null;
+  }
+  return { lines, total, store: detectStore(rows) };
+}
+
+/**
+ * Lee lo que se pega desde Gemini: una línea por producto, "producto | presentación | precio"
+ * (o "producto | precio"). La línea TOTAL da el total. Si viene en otro formato, se intenta como factura.
+ */
+export function parsePastedReceipt(text: string): Receipt {
+  const rows = text
+    .split(/\r?\n/)
+    .map(row => row.replace(/^\s*[-*•]\s*/, '').trim())
+    .filter(Boolean);
+  if (!rows.some(row => row.includes('|'))) return parseReceiptRows(rows);
+
+  const lines: ReceiptLine[] = [];
+  let total: number | null = null;
+  for (const row of rows) {
+    const fields = row.split('|').map(field => field.trim());
+    if (fields.length < 2) continue;
+    const price = parseMoney(fields[fields.length - 1]);
+    const name = fields[0].replace(/\*\*/g, '').trim();
+    if (!price || !name || /^-+$/.test(name)) continue;
+    if (/^total\b/i.test(name)) {
+      total = price;
+      continue;
+    }
+    if (/^producto$/i.test(name)) continue;
+    lines.push({
+      raw: name,
+      description: capitalize(name),
+      price,
+      units: 1,
+      presentation: fields.length >= 3 ? fields[1] : '',
+    });
+  }
+  return { lines, total, store: null };
+}
+
+/** Instrucciones para Gemini: devuelve la factura en el formato que entiende `parsePastedReceipt`. */
+export function receiptPrompt(): string {
+  return [
+    'Te paso la foto de una factura de supermercado en Colombia.',
+    'Devuélveme SOLO los productos, uno por línea, con este formato exacto:',
+    'producto | presentación | precio total pagado',
+    '- producto: nombre claro en español, sin códigos (ej: Atún en aceite, Huevos AA).',
+    '- presentación: tamaño si aparece (ej: 3 und, 500 g, 1 L, 725 g). Vacío si no se sabe.',
+    '- precio: lo que se pagó por esa línea, ya con descuentos, sin puntos ni signo $ (ej: 12500).',
+    'Al final una línea: TOTAL | | valor total de la factura.',
+    'Sin encabezados, sin tablas y sin explicación.',
+  ].join('\n');
+}
+
+const STOP = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'en', 'con', 'x', 'und', 'un', 'gr', 'g', 'kg', 'ml', 'lt', 'l', 'pet', 'bol', 'unid']);
+
+function tokens(text: string): string[] {
+  return normalizeText(text)
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(word => word.length >= 2 && !STOP.has(word));
+}
+
+/** Clave para recordar una línea de factura: sin mayúsculas, tildes, números ni signos. */
+export const receiptKey = (raw: string) => tokens(raw).join(' ');
+
+/** Parecido entre la línea de la factura y un producto, de 0 a 1. Acepta palabras cortadas ("MANTEQ"). */
+export function similarity(raw: string, candidate: string): number {
+  const a = tokens(raw);
+  const b = tokens(candidate);
+  if (a.length === 0 || b.length === 0) return 0;
+  const same = (x: string, y: string) => x === y || (Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x)));
+  const matched = b.filter(word => a.some(other => same(word, other))).length;
+  return (2 * matched) / (a.length + b.length) + (matched === b.length ? 0.2 : 0);
+}
+
+/**
+ * Producto del hogar que corresponde a una línea de factura: primero lo aprendido (misma línea,
+ * corregida antes), si no el nombre más parecido. `null` si nada se parece lo suficiente.
+ */
+export function matchReceiptLine(raw: string, candidates: string[], learned: Map<string, string>): string | null {
+  const remembered = learned.get(receiptKey(raw));
+  if (remembered) return remembered;
+  let best: { name: string; score: number } | null = null;
+  for (const name of candidates) {
+    const score = similarity(raw, name);
+    if (score >= 0.6 && (!best || score > best.score || (score === best.score && name.length > best.name.length))) {
+      best = { name, score };
+    }
+  }
+  return best?.name ?? null;
+}
+
+export interface ReceiptAssignment {
+  line: ReceiptLine;
+  /** Producto del hogar, o `null` si no se reconoció (la persona elige el nombre). */
+  item: string | null;
+  /** Línea de la compra que llena (por posición), o `null` si se agrega como nueva. */
+  target: number | null;
+}
+
+/**
+ * Reparte lo leído de una factura entre las líneas de la compra: cada producto reconocido llena
+ * la primera línea igual que aún no tiene precio; lo demás se agrega como línea nueva.
+ */
+export function assignReceipt(
+  existing: { name: string; hasPrice: boolean }[],
+  lines: ReceiptLine[],
+  match: (raw: string) => string | null,
+): ReceiptAssignment[] {
+  const used = new Set<number>();
+  return lines.map(line => {
+    const item = match(line.raw);
+    const key = item ? matchKey(item) : null;
+    const target = key ? existing.findIndex((entry, index) => !used.has(index) && !entry.hasPrice && matchKey(entry.name) === key) : -1;
+    if (target >= 0) used.add(target);
+    return { line, item, target: target >= 0 ? target : null };
+  });
+}

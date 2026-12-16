@@ -11,9 +11,11 @@ import {
   type PurchaseItem,
   type PurchaseSource,
 } from '@/domain/prices';
+import { matchReceiptLine, receiptKey } from '@/domain/receipt';
 import { matchKey } from '@/domain/text';
 import { useSyncedCollection } from '@/hooks/use-synced-collection';
 import { createId } from '@/lib/id';
+import { useInventory } from '@/providers/inventory-provider';
 import { useSession } from '@/providers/session-provider';
 import { purchaseItemsAdapter, purchasesAdapter } from '@/services/purchases';
 
@@ -48,6 +50,11 @@ interface PricesContextValue {
   savePurchase: (draft: PurchaseDraft) => Purchase | null;
   /** Borra una compra y sus productos. */
   discardPurchase: (id: string) => void;
+  /**
+   * Producto del hogar que corresponde a una línea de factura ("HUEVO AA ROJO X30" → "Huevos"):
+   * lo aprendido de facturas anteriores o el nombre más parecido de la despensa y el historial.
+   */
+  matchReceipt: (raw: string) => string | null;
 }
 
 const PricesContext = createContext<PricesContextValue | null>(null);
@@ -66,6 +73,26 @@ export function PricesProvider({ children }: PropsWithChildren) {
   const stats = useMemo(() => priceStatsByItem(items, purchases), [items, purchases]);
   const stores = useMemo(() => recentStores(purchases), [purchases]);
   const pending = useMemo(() => pendingPurchases(purchases, items), [purchases, items]);
+
+  // Para emparejar facturas: nombres conocidos (despensa + historial) y lo aprendido de cada corrección.
+  const { products } = useInventory();
+  const candidates = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const name of [...items.map(item => item.itemName), ...products.map(product => product.name)]) {
+      if (name.trim()) names.set(matchKey(name), name.trim());
+    }
+    return [...names.values()];
+  }, [items, products]);
+  const learned = useMemo(() => {
+    const map = new Map<string, string>();
+    // Lo más reciente gana: si se corrigió una línea, la corrección queda.
+    const sorted = [...items].sort((a, b) => (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''));
+    for (const item of sorted) {
+      const key = receiptKey(item.label);
+      if (key && item.label !== item.itemName) map.set(key, item.itemName);
+    }
+    return map;
+  }, [items]);
 
   const value = useMemo<PricesContextValue>(() => {
     const itemsOf = (purchaseId: string) => items.filter(item => item.purchaseId === purchaseId);
@@ -123,8 +150,23 @@ export function PricesProvider({ children }: PropsWithChildren) {
         itemsOf(id).forEach(item => removeItem(item.id));
         removePurchaseRow(id);
       },
+      matchReceipt: raw => matchReceiptLine(raw, candidates, learned),
     };
-  }, [purchasesReady, itemsReady, purchases, items, stats, stores, pending, savePurchaseRow, saveItems, removePurchaseRow, removeItem]);
+  }, [
+    purchasesReady,
+    itemsReady,
+    purchases,
+    items,
+    stats,
+    stores,
+    pending,
+    savePurchaseRow,
+    saveItems,
+    removePurchaseRow,
+    removeItem,
+    candidates,
+    learned,
+  ]);
 
   return <PricesContext.Provider value={value}>{children}</PricesContext.Provider>;
 }

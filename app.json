@@ -2,7 +2,7 @@
   "expo": {
     "name": "Nest",
     "slug": "couple-app",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "couplesync",
@@ -46,6 +46,14 @@
           "icon": "./assets/images/notification-icon.png",
           "color": "#23845B",
           "defaultChannel": "recordatorios"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Nest usa la cámara para tomar la foto de la factura y leer los precios.",
+          "photosPermission": "Nest usa tus fotos para leer los precios de una factura.",
+          "microphonePermission": false
         }
       ]
     ],

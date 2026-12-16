@@ -1,13 +1,18 @@
+import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, View } from 'react-native';
 
-import { AppText, Button, Chip, IconButton, Sheet, TextField } from '@/components/ui';
-import { spacing } from '@/constants/theme';
+import { AppText, Banner, Button, Chip, IconButton, Sheet, TextField } from '@/components/ui';
+import { radius, spacing } from '@/constants/theme';
 import { addDays, formatShortDate, todayISO } from '@/domain/dates';
 import { formatMoney, formatPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
+import { assignReceipt, parsePastedReceipt, receiptPrompt, type Receipt } from '@/domain/receipt';
 import { capitalize } from '@/domain/text';
-import { makeStyles } from '@/hooks/use-app-theme';
+import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
 import { usePrices, type PurchaseItemDraft } from '@/providers/prices-provider';
+import { pickReceiptPhoto, readReceiptPhoto, type ReceiptSource } from '@/services/receipt-ocr';
+
+const GEMINI_URL = 'https://gemini.google.com/app';
 
 interface PurchaseSheetProps {
   visible: boolean;
@@ -17,8 +22,8 @@ interface PurchaseSheetProps {
 }
 
 /**
- * Anotar lo que se pagó en una compra, con la factura en la mano. Todo se corrige antes de guardar:
- * tienda, fecha, productos (se pueden agregar o quitar), presentación y precio.
+ * Anotar lo que se pagó en una compra, con la factura en la mano: a mano, leyendo la foto en el
+ * teléfono o pegando lo que devolvió Gemini. Todo se corrige antes de guardar.
  */
 export function PurchaseSheet({ visible, pending, onClose }: PurchaseSheetProps) {
   const date = pending ? formatShortDate(pending.purchase.purchasedOn, todayISO()) : null;
@@ -35,8 +40,11 @@ interface LineState {
   name: string;
   presentation: string;
   price: string;
-  /** Precio de la última vez, como ayuda. */
-  hint: string;
+  units: number;
+  /** Texto de la factura: se guarda para reconocer la línea la próxima vez. */
+  raw?: string;
+  /** Leída de la factura sin reconocer el producto: la persona escribe cuál es. */
+  review?: boolean;
 }
 
 let lineCounter = 0;
@@ -44,26 +52,31 @@ const newKey = () => `l${(lineCounter += 1)}`;
 
 function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; onClose: () => void }) {
   const styles = useStyles();
-  const { stores, statsFor, savePurchase, discardPurchase } = usePrices();
+  const { colors } = useAppTheme();
+  const { stores, statsFor, savePurchase, discardPurchase, matchReceipt } = usePrices();
   const today = todayISO();
   const [store, setStore] = useState(pending?.purchase.store || stores[0] || '');
   const [date, setDate] = useState(pending?.purchase.purchasedOn ?? today);
   const [newName, setNewName] = useState('');
+  const [reading, setReading] = useState(false);
+  const [geminiOpen, setGeminiOpen] = useState(false);
+  const [pasted, setPasted] = useState('');
+  /** Se usó una factura (foto o Gemini): la compra queda marcada como leída de factura. */
+  const [fromReceipt, setFromReceipt] = useState(false);
+  const [receiptTotal, setReceiptTotal] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const lineFor = (name: string, presentation?: string, id?: string, price?: number | null): LineState => {
+  const lineFor = (name: string, presentation?: string): LineState => {
     const stats = statsFor(name);
-    return {
-      key: newKey(),
-      id,
-      name,
-      presentation: presentation || (stats ? formatPresentation(stats.last) : ''),
-      price: price ? String(price) : '',
-      hint: stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún',
-    };
+    return { key: newKey(), name, presentation: presentation || (stats ? formatPresentation(stats.last) : ''), price: '', units: 1 };
   };
 
   const [lines, setLines] = useState<LineState[]>(() =>
-    (pending?.items ?? []).map(item => lineFor(item.itemName, formatPresentation(item), item.id, item.price)),
+    (pending?.items ?? []).map(item => ({
+      ...lineFor(item.itemName, formatPresentation(item)),
+      id: item.id,
+      price: item.price ? String(item.price) : '',
+    })),
   );
 
   const update = (key: string, patch: Partial<LineState>) =>
@@ -76,12 +89,75 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
     setNewName('');
   };
 
+  /** Lo leído de la factura llena los productos de la compra y agrega lo que no estaba. */
+  const applyReceipt = (receipt: Receipt) => {
+    if (receipt.lines.length === 0) {
+      Alert.alert('No encontramos productos', 'Prueba con otra foto (buena luz, la factura estirada y completa) o usa "Pegar de Gemini".');
+      return;
+    }
+    const assignments = assignReceipt(
+      lines.map(line => ({ name: line.name, hasPrice: parseMoney(line.price) !== null })),
+      receipt.lines,
+      matchReceipt,
+    );
+    const next = [...lines];
+    const added: LineState[] = [];
+    for (const { line, item, target } of assignments) {
+      const patch = { price: String(line.price), raw: line.raw, units: line.units, ...(line.presentation ? { presentation: line.presentation } : {}) };
+      if (target !== null) next[target] = { ...next[target], ...patch };
+      else added.push({ ...lineFor(item ?? line.description, line.presentation), ...patch, review: item === null });
+    }
+    setLines([...next, ...added]);
+    if (receipt.store) setStore(receipt.store);
+    if (receipt.total !== null) setReceiptTotal(receipt.total);
+    setFromReceipt(true);
+    const unknown = assignments.filter(entry => entry.item === null).length;
+    setNotice(
+      `Leí ${receipt.lines.length} ${receipt.lines.length === 1 ? 'producto' : 'productos'}.` +
+        (unknown ? ` ${unknown} sin reconocer: escribe cuál es (la próxima vez lo recuerdo).` : ' Revisa y guarda.'),
+    );
+  };
+
+  const readPhoto = async (source: ReceiptSource) => {
+    try {
+      const uri = await pickReceiptPhoto(source);
+      if (!uri) return;
+      setReading(true);
+      applyReceipt(await readReceiptPhoto(uri));
+    } catch (error) {
+      Alert.alert('No se pudo leer la factura', error instanceof Error ? error.message : 'Inténtalo de nuevo o usa "Pegar de Gemini".');
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const askPhoto = () =>
+    Alert.alert('Leer la factura', 'Con buena luz, la factura estirada y completa. Si es muy larga, léela en varias fotos.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Galería', onPress: () => void readPhoto('library') },
+      { text: 'Tomar foto', onPress: () => void readPhoto('camera') },
+    ]);
+
+  const copyPrompt = async () => {
+    await Clipboard.setStringAsync(receiptPrompt());
+    Alert.alert('Instrucciones copiadas', 'En Gemini: pega las instrucciones, adjunta la foto de la factura y envía. Luego copia la respuesta y pégala aquí.', [
+      { text: 'Abrir Gemini', onPress: () => void Linking.openURL(GEMINI_URL) },
+      { text: 'Listo', style: 'cancel' },
+    ]);
+  };
+
+  const readPasted = () => {
+    applyReceipt(parsePastedReceipt(pasted));
+    setPasted('');
+    setGeminiOpen(false);
+  };
+
   const total = lines.reduce((sum, line) => sum + (parseMoney(line.price) ?? 0), 0);
   const filled = lines.filter(line => parseMoney(line.price) !== null).length;
 
   const save = () => {
     if (filled === 0) {
-      Alert.alert('Sin precios', 'Escribe al menos un precio. Si no la vas a anotar, toca "Después".');
+      Alert.alert('Sin precios', 'Escribe al menos un precio, o lee la factura. Si no la vas a anotar, toca "Después".');
       return;
     }
     const commit = () => {
@@ -89,16 +165,17 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
         const { quantity, unit, pack } = parsePresentation(line.presentation);
         return {
           id: line.id,
-          itemName: line.name,
-          label: [line.name, line.presentation.trim()].filter(Boolean).join(' '),
+          itemName: capitalize(line.name),
+          // El texto de la factura se guarda tal cual: así la próxima factura se reconoce sola.
+          label: line.raw ?? [line.name, line.presentation.trim()].filter(Boolean).join(' '),
           quantity,
           unit,
           pack,
-          units: 1,
+          units: line.units,
           price: parseMoney(line.price),
         };
       });
-      savePurchase({ id: pending?.purchase.id, store, purchasedOn: date, items });
+      savePurchase({ id: pending?.purchase.id, store, purchasedOn: date, source: fromReceipt ? 'receipt' : undefined, items });
       onClose();
     };
     const empty = lines.length - filled;
@@ -132,9 +209,46 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
   };
 
   const dateOptions = [...new Set([today, addDays(today, -1), addDays(today, -2), date])].sort().reverse();
+  const totalMismatch = receiptTotal !== null && Math.abs(receiptTotal - total) >= 1;
 
   return (
     <>
+      <View style={styles.receiptActions}>
+        <Button label="Leer factura" icon="receipt" onPress={askPhoto} disabled={reading} style={styles.flex} />
+        <Button label="Pegar de Gemini" icon="sparkles" variant="secondary" onPress={() => setGeminiOpen(open => !open)} style={styles.flex} />
+      </View>
+      {reading ? (
+        <View style={styles.reading}>
+          <ActivityIndicator color={colors.primary} />
+          <AppText variant="small" tone="muted">
+            Leyendo la factura…
+          </AppText>
+        </View>
+      ) : null}
+
+      {geminiOpen ? (
+        <View style={styles.gemini}>
+          <AppText variant="small" tone="muted">
+            1. Copia las instrucciones y ábrelas en Gemini. 2. Adjunta la foto de la factura. 3. Copia la respuesta y pégala aquí.
+          </AppText>
+          <View style={styles.receiptActions}>
+            <Button label="Copiar instrucciones" icon="share" variant="secondary" compact onPress={() => void copyPrompt()} style={styles.flex} />
+            <Button
+              label="Pegar respuesta"
+              icon="add"
+              variant="secondary"
+              compact
+              onPress={() => void Clipboard.getStringAsync().then(setPasted)}
+              style={styles.flex}
+            />
+          </View>
+          <TextField value={pasted} onChangeText={setPasted} placeholder="Atún en aceite | 3 und | 12500" multiline />
+          <Button label="Leer lo pegado" icon="check" compact onPress={readPasted} disabled={!pasted.trim()} />
+        </View>
+      ) : null}
+
+      {notice ? <Banner icon="info" tone="info" message={notice} /> : null}
+
       <TextField label="Tienda" value={store} onChangeText={setStore} placeholder="Ej: D1, Éxito, la plaza" autoCapitalize="words" />
       {stores.length > 0 ? (
         <View style={styles.chips}>
@@ -160,50 +274,61 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
         </View>
       </View>
 
-      <AppText variant="caption" tone="subtle">
-        Con la factura en la mano: el precio de cada producto y su presentación (1 kg, 6 und, 500 ml). Lo que quede sin precio no se
-        guarda.
-      </AppText>
-
-      {lines.map(line => (
-        <View key={line.key} style={styles.line}>
-          <View style={styles.lineTop}>
-            <AppText variant="bodyStrong" style={styles.flex} numberOfLines={1}>
-              {line.name}
-            </AppText>
-            <AppText variant="caption" tone="subtle">
-              {line.hint}
-            </AppText>
-            <IconButton
-              icon="close"
-              variant="plain"
-              size={32}
-              accessibilityLabel={`Quitar ${line.name} de la compra`}
-              onPress={() => setLines(current => current.filter(item => item.key !== line.key))}
-            />
-          </View>
-          <View style={styles.inputs}>
-            <View style={styles.flex}>
-              <TextField
-                value={line.presentation}
-                onChangeText={presentation => update(line.key, { presentation })}
-                placeholder="Presentación"
-                autoCorrect={false}
-                accessibilityLabel={`Presentación de ${line.name}`}
+      {lines.map(line => {
+        const stats = statsFor(line.name);
+        return (
+          <View key={line.key} style={[styles.line, line.review && styles.lineReview]}>
+            <View style={styles.lineTop}>
+              {line.raw ? (
+                <View style={styles.flex}>
+                  <TextField
+                    value={line.name}
+                    onChangeText={name => update(line.key, { name, review: false })}
+                    placeholder="¿Qué producto es?"
+                    autoCapitalize="sentences"
+                    accessibilityLabel={`Producto de la línea ${line.raw}`}
+                  />
+                </View>
+              ) : (
+                <AppText variant="bodyStrong" style={styles.flex} numberOfLines={1}>
+                  {line.name}
+                </AppText>
+              )}
+              <IconButton
+                icon="close"
+                variant="plain"
+                size={32}
+                accessibilityLabel={`Quitar ${line.name} de la compra`}
+                onPress={() => setLines(current => current.filter(item => item.key !== line.key))}
               />
             </View>
-            <View style={styles.price}>
-              <TextField
-                value={line.price}
-                onChangeText={price => update(line.key, { price })}
-                placeholder="$"
-                keyboardType="number-pad"
-                accessibilityLabel={`Precio de ${line.name}`}
-              />
+            <AppText variant="caption" tone="subtle" numberOfLines={1}>
+              {line.raw ? `Factura: ${line.raw}${line.units > 1 ? ` · ${line.units} und` : ''} · ` : ''}
+              {line.review ? 'No lo reconocí' : stats ? `Última ${formatMoney(stats.last.price)}` : 'Sin precio aún'}
+            </AppText>
+            <View style={styles.inputs}>
+              <View style={styles.flex}>
+                <TextField
+                  value={line.presentation}
+                  onChangeText={presentation => update(line.key, { presentation })}
+                  placeholder="Presentación"
+                  autoCorrect={false}
+                  accessibilityLabel={`Presentación de ${line.name}`}
+                />
+              </View>
+              <View style={styles.price}>
+                <TextField
+                  value={line.price}
+                  onChangeText={price => update(line.key, { price })}
+                  placeholder="$"
+                  keyboardType="number-pad"
+                  accessibilityLabel={`Precio de ${line.name}`}
+                />
+              </View>
             </View>
           </View>
-        </View>
-      ))}
+        );
+      })}
 
       <View style={styles.inputs}>
         <View style={styles.flex}>
@@ -219,9 +344,16 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
         <IconButton icon="add" variant="tonal" accessibilityLabel="Agregar a la compra" onPress={addLine} />
       </View>
 
-      <AppText variant="heading" style={styles.total}>
-        Total: {formatMoney(total)}
-      </AppText>
+      <View>
+        <AppText variant="heading" style={styles.total}>
+          Total: {formatMoney(total)}
+        </AppText>
+        {totalMismatch ? (
+          <AppText variant="caption" tone="muted" style={styles.total}>
+            La factura dice {formatMoney(receiptTotal)}: revisa precios o productos que falten.
+          </AppText>
+        ) : null}
+      </View>
       <View style={styles.actions}>
         <Button label={`Guardar compra${filled ? ` · ${filled}` : ''}`} icon="check" onPress={save} />
         <Button label="Después" variant="ghost" onPress={onClose} />
@@ -231,10 +363,14 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
   );
 }
 
-const useStyles = makeStyles(() => ({
+const useStyles = makeStyles(theme => ({
+  receiptActions: { flexDirection: 'row', gap: spacing.sm },
+  reading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  gemini: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: theme.colors.surfaceAlt },
   group: { gap: spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   line: { gap: spacing.xs },
+  lineReview: { padding: spacing.sm, borderRadius: radius.md, backgroundColor: theme.colors.warningSoft },
   lineTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   inputs: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   price: { width: 120 },

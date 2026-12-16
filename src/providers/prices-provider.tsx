@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type PropsWithChildren } from 'reac
 
 import { todayISO } from '@/domain/dates';
 import {
+  knownPresentation,
   pendingPurchases,
   priceStatsByItem,
   recentStores,
@@ -118,7 +119,7 @@ export function PricesProvider({ children }: PropsWithChildren) {
         saveItems(
           clean.map(name => {
             // La presentación de la última vez, para que al anotar la factura solo falte el precio.
-            const last = stats.get(matchKey(name))?.last;
+            const last = knownPresentation(stats.get(matchKey(name)));
             return {
               id: createId(),
               purchaseId: purchase.id,

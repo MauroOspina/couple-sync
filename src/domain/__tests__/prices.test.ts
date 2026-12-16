@@ -5,6 +5,7 @@ import {
   pendingPurchases,
   formatMoney,
   formatPresentation,
+  knownPresentation,
   median,
   parsePresentation,
   priceHint,
@@ -121,5 +122,23 @@ describe('prices', () => {
     const stats = priceStatsByItem([item('p1', 'Huevos', 15000), item('p2', 'Leche entera', 5000)], purchases);
     expect(estimateList(['Huevo', 'Leche entera', 'Papaya'], stats)).toEqual({ total: 20000, priced: 2, missing: 1 });
     expect(recentStores(purchases)).toEqual(['éxito', 'D1']);
+  });
+});
+
+describe('presentación conocida', () => {
+  it('usa la última compra que tenga tamaño, aunque la más reciente no lo tenga', () => {
+    const purchases = [purchase('a', '2026-01-01'), purchase('b', '2026-02-01'), purchase('c', '2026-03-01')];
+    const stats = priceStatsByItem(
+      [
+        item('a', 'Mermelada', 6000, { quantity: 250, unit: 'g' }),
+        item('b', 'Mermelada', 6500, { quantity: 200, unit: 'g' }),
+        item('c', 'Mermelada', 2490),
+        item('a', 'Soda', 2100),
+      ],
+      purchases,
+    );
+    expect(knownPresentation(stats.get('mermelada'))).toEqual({ quantity: 200, unit: 'g', pack: null });
+    expect(knownPresentation(stats.get('soda'))).toBeNull();
+    expect(knownPresentation(undefined)).toBeNull();
   });
 });

@@ -6,7 +6,7 @@ import { ProductPicker } from '@/components/prices/product-picker';
 import { AppText, Banner, Button, Chip, Icon, IconButton, Sheet, TextField } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
 import { addDays, formatDayLabel, formatShortDate, todayISO } from '@/domain/dates';
-import { formatMoney, formatPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
+import { formatMoney, formatPresentation, knownPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
 import { assignReceipt, parsePastedReceipt, receiptLabel, receiptPrompt, type Receipt } from '@/domain/receipt';
 import { capitalize } from '@/domain/text';
 import { makeStyles, useAppTheme } from '@/hooks/use-app-theme';
@@ -73,7 +73,8 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
 
   const lineFor = (name: string, presentation?: string): LineState => {
     const stats = statsFor(name);
-    return { key: newKey(), name, presentation: presentation || (stats ? formatPresentation(stats.last) : ''), price: '', units: 1 };
+    const known = knownPresentation(stats);
+    return { key: newKey(), name, presentation: presentation || (known ? formatPresentation(known) : ''), price: '', units: 1 };
   };
 
   const [lines, setLines] = useState<LineState[]>(() =>
@@ -349,8 +350,8 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
                 search={searchProducts}
                 onPick={name => {
                   // Sin presentación, se trae la de la última compra de ese producto.
-                  const last = statsFor(name)?.last;
-                  const presentation = line.presentation.trim() || (last ? formatPresentation(last) : '');
+                  const known = knownPresentation(statsFor(name));
+                  const presentation = line.presentation.trim() || (known ? formatPresentation(known) : '');
                   update(line.key, { name, review: false, presentation });
                   setEditing(null);
                 }}

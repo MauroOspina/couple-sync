@@ -236,6 +236,15 @@ export function priceStats(items: PurchaseItem[], purchases: Map<string, Purchas
   };
 }
 
+/**
+ * Presentación con la que se suele comprar: la de la compra más reciente que la tenga anotada
+ * (una compra sin tamaño no borra lo que ya se sabía). Vacía si nunca se anotó.
+ */
+export function knownPresentation(stats: PriceStats | undefined | null): Presentation | null {
+  const found = stats?.presentations.find(presentation => presentation.quantity && presentation.unit);
+  return found ? { quantity: found.quantity, unit: found.unit, pack: found.pack } : null;
+}
+
 /** Estadísticas de todos los productos, por nombre (`matchKey`). */
 export function priceStatsByItem(items: PurchaseItem[], purchases: Purchase[]): Map<string, PriceStats> {
   const byId = new Map(purchases.map(purchase => [purchase.id, purchase]));

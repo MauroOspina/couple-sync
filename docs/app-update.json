@@ -1,8 +1,8 @@
 {
   "production": {
-    "version": "1.2.0",
-    "url": "https://expo.dev/artifacts/eas/dUk_Wha9eFD3spAB_o0H4hpsbuT2SOoPkUMK9hrHNRw.apk",
-    "notes": "Recordatorios de tareas: elige una hora en Hogar y te avisamos lo que te toca cada día."
+    "version": "1.3.0",
+    "url": "https://expo.dev/artifacts/eas/bBtOK1kOhVMRbov26XxsKtYs4jzlO1nmg_veYNRWbM0.apk",
+    "notes": "Precios de referencia y facturas: lee la factura con una foto (o pegando lo que te dé Gemini) y anota lo que pagaste."
   },
   "preview": {
     "version": "1.3.0",

@@ -75,6 +75,16 @@ export function formatShortDate(day: ISODate, today: ISODate): string {
   return day.slice(0, 4) === today.slice(0, 4) ? label : `${label} ${date.getFullYear()}`;
 }
 
+/** Mes y año de un precio: "Sep 2026". */
+export function formatMonthYear(day: ISODate): string {
+  const date = parseISODate(day);
+  const month = MONTHS[date.getMonth()];
+  return `${month.charAt(0).toUpperCase()}${month.slice(1)} ${date.getFullYear()}`;
+}
+
+/** Cuándo y dónde se pagó un precio: "D1 · Sep 2026" (sin tienda si no se sabe). */
+export const priceWhen = (record: { date: ISODate; store: string }) => [record.store.trim(), formatMonthYear(record.date)].filter(Boolean).join(' · ');
+
 /** Hora local corta: "8:05 a. m.", "12:30 p. m.". */
 export function formatTime(iso: string): string {
   const date = new Date(iso);

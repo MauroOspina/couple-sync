@@ -5,7 +5,7 @@ import { ActivityIndicator, Alert, Linking, Pressable, View } from 'react-native
 import { ProductPicker } from '@/components/prices/product-picker';
 import { AppText, Banner, Button, Chip, Icon, IconButton, Sheet, TextField } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
-import { addDays, formatDayLabel, formatShortDate, todayISO } from '@/domain/dates';
+import { addDays, formatDayLabel, formatShortDate, priceWhen, todayISO } from '@/domain/dates';
 import { formatMoney, formatPresentation, knownPresentation, parseMoney, parsePresentation, type PendingPurchase } from '@/domain/prices';
 import { assignReceipt, parsePastedReceipt, receiptLabel, receiptPrompt, type Receipt } from '@/domain/receipt';
 import { capitalize } from '@/domain/text';
@@ -340,7 +340,7 @@ function PurchaseForm({ pending, onClose }: { pending: PendingPurchase | null; o
               {line.review
                 ? 'No lo reconocí: búscalo en la despensa, toca un parecido o escribe el nombre.'
                 : stats
-                  ? `Última vez ${formatMoney(stats.last.price)}`
+                  ? `Última vez ${formatMoney(stats.last.price)} · ${priceWhen(stats.last)}`
                   : 'Primera vez que se anota'}
             </AppText>
             {line.review || editing === line.key ? (

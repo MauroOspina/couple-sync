@@ -1,4 +1,4 @@
-import { formatShortDate } from '@/domain/dates';
+import { formatMonthYear, formatShortDate, priceWhen } from '@/domain/dates';
 import {
   estimateList,
   parseMoney,
@@ -140,5 +140,13 @@ describe('presentación conocida', () => {
     expect(knownPresentation(stats.get('mermelada'))).toEqual({ quantity: 200, unit: 'g', pack: null });
     expect(knownPresentation(stats.get('soda'))).toBeNull();
     expect(knownPresentation(undefined)).toBeNull();
+  });
+});
+
+describe('cuándo y dónde', () => {
+  it('muestra mes y año, y la tienda si se sabe', () => {
+    expect(formatMonthYear('2026-09-24')).toBe('Sep 2026');
+    expect(priceWhen({ date: '2026-09-24', store: 'D1' })).toBe('D1 · Sep 2026');
+    expect(priceWhen({ date: '2025-12-29', store: '' })).toBe('Dic 2025');
   });
 });

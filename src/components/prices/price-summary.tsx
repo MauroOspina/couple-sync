@@ -2,7 +2,7 @@ import { View } from 'react-native';
 
 import { AppText } from '@/components/ui';
 import { radius, spacing } from '@/constants/theme';
-import { formatShortDate, todayISO } from '@/domain/dates';
+import { priceWhen } from '@/domain/dates';
 import { BASE_LABEL, formatMoney } from '@/domain/prices';
 import { makeStyles } from '@/hooks/use-app-theme';
 import { usePrices } from '@/providers/prices-provider';
@@ -15,7 +15,6 @@ export function PriceSummary({ name }: { name: string }) {
   const styles = useStyles();
   const { statsFor } = usePrices();
   const stats = statsFor(name);
-  const today = todayISO();
 
   if (!stats) {
     return (
@@ -52,8 +51,7 @@ export function PriceSummary({ name }: { name: string }) {
           </View>
           <AppText variant="caption" tone="subtle">
             {presentation.prices.count > 1 ? `Mediana ${formatMoney(presentation.prices.median)} · ` : ''}
-            Última {formatMoney(presentation.last.price)} · {presentation.last.store || 'sin tienda'} ·{' '}
-            {formatShortDate(presentation.last.date, today)}
+            Última {formatMoney(presentation.last.price)} · {priceWhen(presentation.last)}
           </AppText>
         </View>
       ))}
